@@ -170,6 +170,72 @@ describe('verifyCheckpoint', () => {
     });
   });
 
+  describe('when the checkpoint has multiple signatures', () => {
+    const split = checkpoint.indexOf('\n\n') + 2;
+    const header = checkpoint.slice(0, split);
+    const validSig = checkpoint.slice(split);
+
+    const [, name, sig] = /\u2014 (\S+) (\S+)\n/.exec(validSig)!;
+    const damaged = Buffer.from(sig, 'base64');
+    damaged[damaged.length - 1] ^= 1;
+    const invalidSig = `\u2014 ${name} ${damaged.toString('base64')}\n`;
+
+    const unknownKey = Buffer.from([0, 0, 0, 0, 1, 2, 3]).toString('base64');
+    const unknownSig = `\u2014 witness.example ${unknownKey}\n`;
+
+    const entryWithSignatures = (signatures: string) =>
+      fromPartial<TLogEntryWithInclusionProof>({
+        inclusionProof: {
+          ...inclusionProof,
+          checkpoint: { envelope: header + signatures },
+        },
+      });
+
+    let verifySpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      verifySpy = jest.spyOn(crypto, 'verify');
+    });
+
+    afterEach(() => {
+      verifySpy.mockRestore();
+    });
+
+    it('ignores signatures from unknown signers', () => {
+      const entry = entryWithSignatures(unknownSig.repeat(99) + validSig);
+
+      expect(() => verifyCheckpoint(entry, tlogs)).not.toThrow();
+      expect(verifySpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a checkpoint with more than 100 signatures', () => {
+      const entry = entryWithSignatures(unknownSig.repeat(100) + validSig);
+
+      expect(() => verifyCheckpoint(entry, tlogs)).toThrowWithCode(
+        VerificationError,
+        'TLOG_INCLUSION_PROOF_ERROR'
+      );
+      expect(verifySpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid signature from a trusted log', () => {
+      const entry = entryWithSignatures(invalidSig + validSig);
+
+      expect(() => verifyCheckpoint(entry, tlogs)).toThrowWithCode(
+        VerificationError,
+        'TLOG_INCLUSION_PROOF_ERROR'
+      );
+      expect(verifySpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks only the first signature from a trusted log', () => {
+      const entry = entryWithSignatures(validSig + invalidSig);
+
+      expect(() => verifyCheckpoint(entry, tlogs)).not.toThrow();
+      expect(verifySpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('when there is no transparency log with the given key ID', () => {
     const checkpointWithBadKeyHint =
       'rekor.sigstore.dev - 2605736670972794746\n21428036\nrxnoKyFZlJ7/R6bMh/d3lcqwKqAy5CL1LcNBJP17kgQ=\nTimestamp: 1688058656037355364\n\n— rekor.sigstore.dev xNI9ajBFAiEAuDk7uu5Ae8Own/MjhSZNuVzbLuYH2jBMxbSA0WaNDNACIDV4reKpYiOpkwtvazCClnpUuduF2o/th2xR3gRZAUU4\n';
@@ -222,9 +288,10 @@ describe('verifyCheckpoint', () => {
     });
 
     it('throws a VerificationError (name is not treated as a RegExp)', () => {
-      expect(() =>
-        verifyCheckpoint(entryWithRegexName, tlogs)
-      ).toThrowWithCode(VerificationError, 'TLOG_INCLUSION_PROOF_ERROR');
+      expect(() => verifyCheckpoint(entryWithRegexName, tlogs)).toThrowWithCode(
+        VerificationError,
+        'TLOG_INCLUSION_PROOF_ERROR'
+      );
     });
   });
 
