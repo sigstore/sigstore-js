@@ -210,6 +210,79 @@ describe('Verifier', () => {
       });
     });
 
+    describe('when the bundle exceeds the tlog entry or timestamp limits', () => {
+      let verifySpy: jest.SpyInstance;
+
+      beforeEach(() => {
+        verifySpy = jest.spyOn(crypto, 'verify');
+      });
+
+      afterEach(() => {
+        verifySpy.mockRestore();
+      });
+
+      it('rejects more than 32 tlog entries before verification', () => {
+        const bundle = bundleFromJSON(
+          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+        );
+        const entry = bundle.verificationMaterial.tlogEntries[0];
+        bundle.verificationMaterial.tlogEntries = Array.from(
+          { length: 33 },
+          (_, i) => ({ ...entry, canonicalizedBody: Buffer.from(String(i)) })
+        );
+
+        expect(() =>
+          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
+        ).toThrow('too many tlog entries');
+        expect(verifySpy).not.toHaveBeenCalled();
+      });
+
+      it('rejects more than 32 signed timestamps before verification', () => {
+        const bundle = bundleFromJSON(
+          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+        );
+        const tsData = bundle.verificationMaterial.timestampVerificationData!;
+        tsData.rfc3161Timestamps = Array(33).fill(tsData.rfc3161Timestamps[0]);
+
+        expect(() =>
+          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
+        ).toThrow('too many signed timestamps');
+        expect(verifySpy).not.toHaveBeenCalled();
+      });
+
+      it('rejects identical signed timestamps before verification', () => {
+        const bundle = bundleFromJSON(
+          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+        );
+        const tsData = bundle.verificationMaterial.timestampVerificationData!;
+        tsData.rfc3161Timestamps.push(tsData.rfc3161Timestamps[0]);
+
+        expect(() =>
+          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
+        ).toThrow('duplicate timestamp');
+        expect(verifySpy).not.toHaveBeenCalled();
+      });
+
+      it('rejects duplicate tlog entries before verification', () => {
+        const bundle = bundleFromJSON(
+          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+        );
+        const entry = bundle.verificationMaterial.tlogEntries[0];
+        bundle.verificationMaterial.tlogEntries.push({
+          ...entry,
+          inclusionProof: {
+            ...entry.inclusionProof!,
+            checkpoint: { envelope: 'invalid' },
+          },
+        });
+        const subject = new Verifier(trustMaterial, { tlogThreshold: 2 });
+
+        expect(() =>
+          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
+        ).toThrow('duplicate tlog entry');
+      });
+    });
+
     describe('when proof-only entries have unauthenticated metadata changes', () => {
       it('rejects a single entry when two entries are required', () => {
         const bundle = bundleFromJSON(
