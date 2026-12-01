@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@sigstore/rekor-types": "^5.0.0",
-    "make-fetch-happen": "^16.0.1"
+    "make-fetch-happen": "^16.0.2"
   },
   "dependencies": {
     "@peculiar/webcrypto": "^2.0.0",
