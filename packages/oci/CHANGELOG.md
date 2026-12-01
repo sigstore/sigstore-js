@@ -1,5 +1,11 @@
 # @sigstore/oci
 
+## 0.8.1
+
+### Patch Changes
+
+- b65f1a6: Bump `make-fetch-happen` from 16.0.1 to 16.0.2
+
 ## 0.8.0
 
 ### Minor Changes
