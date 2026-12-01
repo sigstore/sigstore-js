@@ -1,5 +1,11 @@
 # @sigstore/sign
 
+## 5.1.1
+
+### Patch Changes
+
+- b65f1a6: Bump `make-fetch-happen` from 16.0.1 to 16.0.2
+
 ## 5.1.0
 
 ### Minor Changes
