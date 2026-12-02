@@ -1,5 +1,13 @@
 # @sigstore/cli
 
+## 0.11.1
+
+### Patch Changes
+
+- 85d25d2: Bump `@oclif/core` from 5.1.11 to 5.1.12
+- 85d25d2: Bump `@oclif/plugin-help` from 7.0.6 to 7.0.10
+- 85d25d2: Bump `openid-client` from 6.8.8 to 6.9.1
+
 ## 0.11.0
 
 ### Minor Changes

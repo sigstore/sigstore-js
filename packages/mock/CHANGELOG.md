@@ -1,5 +1,11 @@
 # @sigstore/mock
 
+## 0.13.2
+
+### Patch Changes
+
+- 85d25d2: Bump `asn1js` from 4.0.0 to 4.1.0
+
 ## 0.13.1
 
 ### Patch Changes

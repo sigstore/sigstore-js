@@ -1,5 +1,11 @@
 # @sigstore/tuf
 
+## 5.0.2
+
+### Patch Changes
+
+- 85d25d2: Bump `tuf-js` from 6.0.2 to 6.0.3
+
 ## 5.0.1
 
 ### Patch Changes
