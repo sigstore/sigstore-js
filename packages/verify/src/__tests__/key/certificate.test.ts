@@ -13,9 +13,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-import { X509Certificate } from '@sigstore/core';
+import { ASN1Obj, X509Certificate } from '@sigstore/core';
 import { VerificationError } from '../../error';
 import {
+  CertificateChainVerifier,
   verifyCertificateChain,
   verifySigningCertificateProfile,
 } from '../../key/certificate';
@@ -118,6 +119,158 @@ describe('verifyCertificateChain', () => {
 
       // The first cert in the chain is the leaf cert
       expect(trustedChain[0]).toEqual(leafCert);
+    });
+  });
+
+  describe('when a certificate has invalid extensions', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each(['leaf', 'intermediate'])(
+      'rejects duplicate extension OIDs on the %s',
+      (position) => {
+        const leaf = X509Certificate.parse(certificates.leaf);
+        const intermediate = X509Certificate.parse(certificates.intermediate);
+        const cert = position === 'leaf' ? leaf : intermediate;
+        const extensions = cert.extensions;
+        jest
+          .spyOn(cert, 'extensions', 'get')
+          .mockReturnValue([...extensions, extensions[0]]);
+
+        const verifier = new CertificateChainVerifier({
+          trustedCerts: [rootCert, intermediate],
+          untrustedCert: leaf,
+          timestamp,
+        });
+        expect(() => verifier.verify()).toThrow(
+          'duplicate certificate extension'
+        );
+      }
+    );
+
+    it('rejects an unsupported critical extension', () => {
+      const leaf = X509Certificate.parse(certificates.leaf);
+      const extensions = leaf.extensions;
+      const unknownCritical = ASN1Obj.parseBuffer(
+        Buffer.from('300c06032a03040101ff04020500', 'hex')
+      );
+      jest
+        .spyOn(leaf, 'extensions', 'get')
+        .mockReturnValue([...extensions, unknownCritical]);
+
+      const verifier = new CertificateChainVerifier({
+        trustedCerts: [rootCert, intCert],
+        untrustedCert: leaf,
+        timestamp,
+      });
+      expect(() => verifier.verify()).toThrow(
+        'unsupported critical certificate extension'
+      );
+    });
+
+    it('rejects a critical authority key identifier', () => {
+      const leaf = X509Certificate.parse(certificates.leaf);
+      const extensions = leaf.extensions.filter(
+        (extension) => extension.subs[0].toOID() !== '2.5.29.35'
+      );
+      const criticalAuthorityKeyID = ASN1Obj.parseBuffer(
+        Buffer.from('300c0603551d230101ff04020500', 'hex')
+      );
+      jest
+        .spyOn(leaf, 'extensions', 'get')
+        .mockReturnValue([...extensions, criticalAuthorityKeyID]);
+
+      const verifier = new CertificateChainVerifier({
+        trustedCerts: [rootCert, intCert],
+        untrustedCert: leaf,
+        timestamp,
+      });
+      expect(() => verifier.verify()).toThrow(
+        'unsupported critical certificate extension'
+      );
+    });
+
+    it('rejects malformed extension structures', () => {
+      const leaf = X509Certificate.parse(certificates.leaf);
+      const extensions = leaf.extensions;
+      const malformed = ASN1Obj.parseBuffer(
+        Buffer.from('300e06032a03040101ff040205000500', 'hex')
+      );
+      jest
+        .spyOn(leaf, 'extensions', 'get')
+        .mockReturnValue([...extensions, malformed]);
+
+      const verifier = new CertificateChainVerifier({
+        trustedCerts: [rootCert, intCert],
+        untrustedCert: leaf,
+        timestamp,
+      });
+      expect(() => verifier.verify()).toThrow('invalid certificate extension');
+    });
+
+    it('accepts an unsupported noncritical extension', () => {
+      const leaf = X509Certificate.parse(certificates.leaf);
+      const extensions = leaf.extensions;
+      const unknownNoncritical = ASN1Obj.parseBuffer(
+        Buffer.from('300906032a030404020500', 'hex')
+      );
+      jest
+        .spyOn(leaf, 'extensions', 'get')
+        .mockReturnValue([...extensions, unknownNoncritical]);
+
+      const verifier = new CertificateChainVerifier({
+        trustedCerts: [rootCert, intCert],
+        untrustedCert: leaf,
+        timestamp,
+      });
+      expect(() => verifier.verify()).not.toThrow();
+    });
+
+    it('enforces a critical extended key usage', () => {
+      const leaf = X509Certificate.parse(certificates.leaf);
+      const extensions = leaf.extensions.filter(
+        (extension) => extension.subs[0].toOID() !== '2.5.29.37'
+      );
+      const serverAuth = ASN1Obj.parseBuffer(
+        Buffer.from('30160603551d250101ff040c300a06082b06010505070301', 'hex')
+      );
+      jest
+        .spyOn(leaf, 'extensions', 'get')
+        .mockReturnValue([...extensions, serverAuth]);
+
+      const verifier = new CertificateChainVerifier({
+        trustedCerts: [rootCert, intCert],
+        untrustedCert: leaf,
+        timestamp,
+        purpose: 'code-signing',
+      });
+      expect(() => verifier.verify()).toThrow(
+        'certificate extended key usage does not permit this purpose'
+      );
+    });
+
+    it('rejects a signing certificate without digital signature key usage', () => {
+      const leaf = X509Certificate.parse(certificates.leaf);
+      const extensions = leaf.extensions.filter(
+        (extension) => extension.subs[0].toOID() !== '2.5.29.15'
+      );
+      const caUsage = ASN1Obj.parseBuffer(
+        Buffer.from('300e0603551d0f0101ff040403020106', 'hex')
+      );
+      jest
+        .spyOn(leaf, 'extensions', 'get')
+        .mockReturnValue([...extensions, caUsage]);
+
+      const verifier = new CertificateChainVerifier({
+        trustedCerts: [rootCert, intCert],
+        untrustedCert: leaf,
+        timestamp,
+        purpose: 'code-signing',
+      });
+      expect(() => verifier.verify()).toThrow(
+        'certificate key usage does not permit digital signatures'
+      );
     });
   });
 

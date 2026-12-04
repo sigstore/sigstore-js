@@ -1,4 +1,4 @@
-import { RFC3161Timestamp, X509Certificate } from '@sigstore/core';
+import { ASN1Obj, RFC3161Timestamp, X509Certificate } from '@sigstore/core';
 import { VerificationError } from '../../error';
 import { verifyRFC3161Timestamp } from '../../timestamp/tsa';
 import { CertAuthority } from '../../trust';
@@ -38,12 +38,60 @@ AiB13l000lcAWegsMFZJmPEpKNCndg9LC4ttahNN7REmjw==
     const signingCert = X509Certificate.parse(signingPEM);
     const rootCert = X509Certificate.parse(rootPEM);
     const certAuthority: CertAuthority = {
+      uri: 'https://tsa.example',
       certChain: [signingCert, rootCert],
       validFor: { start: new Date(1), end: new Date() },
     };
 
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     it('does NOT throw an error', () => {
       verifyRFC3161Timestamp(ts, artifact, [certAuthority]);
+    });
+
+    it('returns the authority that actually verified the timestamp', () => {
+      const invalid = {
+        ...certAuthority,
+        uri: 'https://other.example',
+        certChain: [signingCert],
+      };
+      expect(
+        verifyRFC3161Timestamp(ts, artifact, [invalid, certAuthority])
+      ).toBe(certAuthority);
+    });
+
+    it('accepts a timestamping certificate with content commitment usage', () => {
+      const extensions = signingCert.extensions.filter(
+        (extension) => extension.subs[0].toOID() !== '2.5.29.15'
+      );
+      const usage = ASN1Obj.parseBuffer(
+        Buffer.from('300e0603551d0f0101ff040403020640', 'hex')
+      );
+      jest
+        .spyOn(signingCert, 'extensions', 'get')
+        .mockReturnValue([...extensions, usage]);
+
+      expect(() =>
+        verifyRFC3161Timestamp(ts, artifact, [certAuthority])
+      ).not.toThrow();
+    });
+
+    it('rejects a timestamping certificate with a noncritical EKU', () => {
+      const extensions = signingCert.extensions.filter(
+        (extension) => extension.subs[0].toOID() !== '2.5.29.37'
+      );
+      const eku = ASN1Obj.parseBuffer(
+        Buffer.from('30130603551d25040c300a06082b06010505070308', 'hex')
+      );
+      jest
+        .spyOn(signingCert, 'extensions', 'get')
+        .mockReturnValue([...extensions, eku]);
+
+      expect(() =>
+        verifyRFC3161Timestamp(ts, artifact, [certAuthority])
+      ).toThrowWithCode(VerificationError, 'TIMESTAMP_ERROR');
     });
   });
 

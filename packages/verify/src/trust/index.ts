@@ -89,6 +89,7 @@ function createTLogAuthority(
 function createCertAuthority(ca: CertificateAuthority): CertAuthority {
   /* istanbul ignore next */
   return {
+    uri: ca.uri,
     certChain: ca.certChain!.certificates.map((cert) => {
       return X509Certificate.parse(Buffer.from(cert.rawBytes));
     }),

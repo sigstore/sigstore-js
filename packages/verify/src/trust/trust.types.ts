@@ -26,6 +26,7 @@ export type TLogAuthority = {
 };
 
 export type CertAuthority = {
+  uri?: string;
   certChain: X509Certificate[];
   validFor: {
     start: Date;

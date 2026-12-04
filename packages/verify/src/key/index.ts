@@ -65,7 +65,8 @@ export function verifyCertificate(
     path = verifyCertificateChain(
       timestamp,
       leaf,
-      trustMaterial.certificateAuthorities
+      trustMaterial.certificateAuthorities,
+      'code-signing'
     );
   });
 

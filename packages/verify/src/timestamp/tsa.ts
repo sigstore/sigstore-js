@@ -7,7 +7,7 @@ export function verifyRFC3161Timestamp(
   timestamp: RFC3161Timestamp,
   data: Buffer,
   timestampAuthorities: CertAuthority[]
-): void {
+): CertAuthority {
   const signingTime = timestamp.signingTime;
 
   // Filter for CAs which were valid at the time of signing
@@ -24,7 +24,7 @@ export function verifyRFC3161Timestamp(
 
   // Check that we can verify the timestamp with AT LEAST ONE of the remaining
   // CAs
-  const verified = timestampAuthorities.some((ca) => {
+  const verified = timestampAuthorities.find((ca) => {
     try {
       verifyTimestampForCA(timestamp, data, ca);
       return true;
@@ -39,6 +39,8 @@ export function verifyRFC3161Timestamp(
       message: 'timestamp could not be verified',
     });
   }
+
+  return verified;
 }
 
 function verifyTimestampForCA(
@@ -56,6 +58,7 @@ function verifyTimestampForCA(
       untrustedCert: leaf,
       trustedCerts: cas,
       timestamp: signingTime,
+      purpose: 'timestamping',
     }).verify();
   } catch (e) {
     throw new VerificationError({
