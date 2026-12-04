@@ -18,6 +18,7 @@ import { signatureContent } from '../../bundle';
 import { VerificationError } from '../../error';
 import { verifyTLogBody, verifyTLogInclusion } from '../../tlog';
 import * as bundles from '../__fixtures__/bundles';
+import { signingKey } from '../__fixtures__/keys';
 
 describe('verifyTLogBody', () => {
   describe('when the tlog entry matches (hashedrekord)', () => {
@@ -28,7 +29,9 @@ describe('verifyTLogBody', () => {
     const content = signatureContent(bundle);
 
     it('does NOT throw an error', () => {
-      expect(verifyTLogBody(tlogEntry, content)).toBeUndefined();
+      expect(
+        verifyTLogBody(tlogEntry, content, signingKey(bundle))
+      ).toBeUndefined();
     });
   });
 
@@ -40,7 +43,9 @@ describe('verifyTLogBody', () => {
     const content = signatureContent(bundle);
 
     it('does NOT throw an error', () => {
-      expect(verifyTLogBody(tlogEntry, content)).toBeUndefined();
+      expect(
+        verifyTLogBody(tlogEntry, content, signingKey(bundle))
+      ).toBeUndefined();
     });
   });
 
@@ -50,7 +55,9 @@ describe('verifyTLogBody', () => {
     const content = signatureContent(bundle);
 
     it('does NOT throw an error', () => {
-      expect(verifyTLogBody(tlogEntry, content)).toBeUndefined();
+      expect(
+        verifyTLogBody(tlogEntry, content, signingKey(bundle))
+      ).toBeUndefined();
     });
   });
 
@@ -64,10 +71,9 @@ describe('verifyTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyTLogBody(tlogEntry, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyTLogBody(tlogEntry, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
   describe('when the canonicalized body is not valid JSON', () => {
@@ -80,10 +86,9 @@ describe('verifyTLogBody', () => {
     });
 
     it('throws a VerificationError (not an uncaught SyntaxError)', () => {
-      expect(() => verifyTLogBody(tlogEntry, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyTLogBody(tlogEntry, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 });

@@ -18,6 +18,8 @@ import { signatureContent } from '../../bundle';
 import { VerificationError } from '../../error';
 import { verifyDSSETLogBody, verifyDSSETLogBodyV2 } from '../../tlog/dsse';
 import * as bundles from '../__fixtures__/bundles';
+import { signingKey } from '../__fixtures__/keys';
+import { generateKeyPairSync } from 'crypto';
 
 import { Entry } from '@sigstore/protobuf-specs/rekor/v2';
 import type { ProposedDSSEEntry } from '@sigstore/rekor-types';
@@ -32,7 +34,9 @@ describe('verifyDSSETLogBody', () => {
     const content = signatureContent(bundle);
 
     it('does NOT throw an error', () => {
-      expect(verifyDSSETLogBody(body, content)).toBeUndefined();
+      expect(
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toBeUndefined();
     });
   });
 
@@ -50,10 +54,9 @@ describe('verifyDSSETLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -70,10 +73,9 @@ describe('verifyDSSETLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -91,10 +93,9 @@ describe('verifyDSSETLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -112,10 +113,9 @@ describe('verifyDSSETLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -132,10 +132,9 @@ describe('verifyDSSETLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -152,10 +151,32 @@ describe('verifyDSSETLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
+    });
+  });
+
+  describe('when the tlog entry records a different key', () => {
+    const bundle = bundleFromJSON(bundles.V1.DSSE.WITH_SIGNING_CERT.TLOG_DSSE);
+    const tlogEntry = bundle.verificationMaterial.tlogEntries[0];
+    const body: ProposedDSSEEntry = JSON.parse(
+      tlogEntry.canonicalizedBody.toString('utf8')
+    );
+    const content = signatureContent(bundle);
+    const otherKey = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .publicKey.export({ type: 'spki', format: 'pem' })
+      .toString();
+
+    beforeEach(() => {
+      body.spec.signatures![0].verifier =
+        Buffer.from(otherKey).toString('base64');
+    });
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyDSSETLogBody(body, content, signingKey(bundle))
+      ).toThrow('key mismatch');
     });
   });
 });
@@ -173,7 +194,9 @@ describe('verifyDSSETLogBodyV2', () => {
     );
 
     it('does NOT throw an error', () => {
-      expect(verifyDSSETLogBodyV2(body, content)).toBeUndefined();
+      expect(
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toBeUndefined();
     });
   });
 
@@ -185,10 +208,9 @@ describe('verifyDSSETLogBodyV2', () => {
     body.spec = undefined;
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -201,10 +223,9 @@ describe('verifyDSSETLogBodyV2', () => {
     body.spec = { spec: { $case: 'unknownSpec', unknownSpec: {} } };
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -219,10 +240,9 @@ describe('verifyDSSETLogBodyV2', () => {
     );
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -235,10 +255,9 @@ describe('verifyDSSETLogBodyV2', () => {
     body.spec.spec.dsseV002.signatures[0] = { content: Buffer.from('oops') };
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -251,10 +270,9 @@ describe('verifyDSSETLogBodyV2', () => {
     body.spec.spec.dsseV002.payloadHash.digest = Buffer.from('oops');
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -267,10 +285,31 @@ describe('verifyDSSETLogBodyV2', () => {
     delete body.spec.spec.dsseV002.payloadHash.digest;
 
     it('throws an error', () => {
-      expect(() => verifyDSSETLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
+    });
+  });
+
+  describe('when the tlog entry records a different key', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const body: any = Entry.fromJSON(
+      JSON.parse(tlogEntry.canonicalizedBody.toString('utf8'))
+    );
+
+    body.spec.spec.dsseV002.signatures[0].verifier.verifier = {
+      $case: 'publicKey',
+      publicKey: {
+        rawBytes: generateKeyPairSync('ec', {
+          namedCurve: 'P-256',
+        }).publicKey.export({ type: 'spki', format: 'der' }),
+      },
+    };
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyDSSETLogBodyV2(body, content, signingKey(bundle))
+      ).toThrow('key mismatch');
     });
   });
 });

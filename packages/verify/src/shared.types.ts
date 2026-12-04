@@ -62,6 +62,17 @@ export type VerificationKey =
       certificate: X509Certificate;
     };
 
+// The certificate or public key that verified the bundle's signature.
+export type SigningKey =
+  | {
+      $case: 'public-key';
+      key: crypto.KeyObject;
+    }
+  | {
+      $case: 'certificate';
+      certificate: X509Certificate;
+    };
+
 export type SignatureContent = {
   signature: Buffer;
   compareSignature(signature: Buffer): boolean;

@@ -18,6 +18,8 @@ import { signatureContent } from '../../bundle';
 import { VerificationError } from '../../error';
 import { verifyIntotoTLogBody } from '../../tlog/intoto';
 import * as bundles from '../__fixtures__/bundles';
+import { signingKey } from '../__fixtures__/keys';
+import { generateKeyPairSync } from 'crypto';
 
 import type { ProposedIntotoEntry } from '@sigstore/rekor-types';
 
@@ -33,7 +35,9 @@ describe('verifyIntotoTLogBody', () => {
     const content = signatureContent(bundle);
 
     it('does NOT throw an error', () => {
-      expect(verifyIntotoTLogBody(body, content)).toBeUndefined();
+      expect(
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toBeUndefined();
     });
   });
 
@@ -53,10 +57,9 @@ describe('verifyIntotoTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyIntotoTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -77,10 +80,9 @@ describe('verifyIntotoTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyIntotoTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -100,10 +102,9 @@ describe('verifyIntotoTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyIntotoTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -124,10 +125,9 @@ describe('verifyIntotoTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyIntotoTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -148,10 +148,9 @@ describe('verifyIntotoTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyIntotoTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -170,10 +169,34 @@ describe('verifyIntotoTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyIntotoTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
+    });
+  });
+
+  describe('when the tlog entry records a different key', () => {
+    const bundle = bundleFromJSON(
+      bundles.V1.DSSE.WITH_SIGNING_CERT.TLOG_INTOTO
+    );
+    const tlogEntry = bundle.verificationMaterial.tlogEntries[0];
+    const body: ProposedIntotoEntry = JSON.parse(
+      tlogEntry.canonicalizedBody.toString('utf8')
+    );
+    const content = signatureContent(bundle);
+    const otherKey = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .publicKey.export({ type: 'spki', format: 'pem' })
+      .toString();
+
+    beforeEach(() => {
+      body.spec.content.envelope.signatures[0].publicKey =
+        Buffer.from(otherKey).toString('base64');
+    });
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyIntotoTLogBody(body, content, signingKey(bundle))
+      ).toThrow('key mismatch');
     });
   });
 });
