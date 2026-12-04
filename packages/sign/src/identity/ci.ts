@@ -13,8 +13,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-import fetch from 'make-fetch-happen';
 import { execFile } from 'node:child_process';
+import { fetchWithSameOriginRedirects } from '../external/fetch';
 import type { IdentityProvider } from './provider';
 
 type ProviderFunc = (audience: string) => Promise<string>;
@@ -61,7 +61,7 @@ async function getGHAToken(audience: string): Promise<string> {
   const url = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
   url.searchParams.append('audience', audience);
 
-  const response = await fetch(url.href, {
+  const response = await fetchWithSameOriginRedirects(url.href, {
     retry: 2,
     headers: {
       Accept: 'application/json',
