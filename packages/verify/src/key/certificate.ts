@@ -13,11 +13,47 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-import { X509Certificate } from '@sigstore/core';
+import { EXTENSION_OID_SCT, X509Certificate } from '@sigstore/core';
 import { VerificationError } from '../error';
 import { filterCertAuthorities } from '../trust';
 
 import { CertAuthority } from '../trust';
+
+const EXTENSION_OID_EXTENDED_KEY_USAGE = '2.5.29.37';
+const EKU_OID_CODE_SIGNING = '1.3.6.1.5.5.7.3.3';
+
+// Extensions which are understood by this verifier. Any critical extension
+// not in this list causes the certificate to be rejected (RFC 5280 4.2).
+const SUPPORTED_CRITICAL_EXTENSIONS = new Set([
+  '2.5.29.14', // Subject Key Identifier
+  '2.5.29.15', // Key Usage
+  '2.5.29.17', // Subject Alternative Name
+  '2.5.29.19', // Basic Constraints
+  '2.5.29.35', // Authority Key Identifier
+  EXTENSION_OID_EXTENDED_KEY_USAGE,
+  EXTENSION_OID_SCT,
+]);
+
+// Verifies that the leaf certificate conforms to the Sigstore signing
+// certificate profile: KeyUsage must include digitalSignature and
+// ExtendedKeyUsage must include id-kp-codeSigning.
+export function verifySigningCertificateProfile(leaf: X509Certificate): void {
+  if (!leaf.extKeyUsage?.digitalSignature) {
+    throw new VerificationError({
+      code: 'CERTIFICATE_ERROR',
+      message: 'signing certificate is missing digitalSignature key usage',
+    });
+  }
+
+  const eku = leaf.extension(EXTENSION_OID_EXTENDED_KEY_USAGE);
+  const ekuOIDs = (eku?.valueObj.subs[0]?.subs || []).map((sub) => sub.toOID());
+  if (!ekuOIDs.includes(EKU_OID_CODE_SIGNING)) {
+    throw new VerificationError({
+      code: 'CERTIFICATE_ERROR',
+      message: 'signing certificate is missing codeSigning extended key usage',
+    });
+  }
+}
 
 export function verifyCertificateChain(
   timestamp: Date,
@@ -221,6 +257,30 @@ export class CertificateChainVerifier {
       throw new VerificationError({
         code: 'CERTIFICATE_ERROR',
         message: 'certificate chain must contain at least one certificate',
+      });
+    }
+
+    // Reject any certificate with a critical extension we don't process
+    for (const cert of path) {
+      for (const ext of cert.extensions) {
+        const oid = ext.subs[0].toOID();
+        if (
+          cert.extension(oid)?.critical &&
+          !SUPPORTED_CRITICAL_EXTENSIONS.has(oid)
+        ) {
+          throw new VerificationError({
+            code: 'CERTIFICATE_ERROR',
+            message: `unsupported critical extension: ${oid}`,
+          });
+        }
+      }
+    }
+
+    // The leaf must not be a CA unless it is itself the trust anchor
+    if (path.length > 1 && path[0].extBasicConstraints?.isCA) {
+      throw new VerificationError({
+        code: 'CERTIFICATE_ERROR',
+        message: 'leaf certificate must not be a CA',
       });
     }
 
