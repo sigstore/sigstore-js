@@ -737,14 +737,17 @@ describe('Verifier', () => {
           );
       });
 
-      function entityWithTimestamps(count: number) {
+      function entityWithTimestamps(ids: number[]) {
         const bundle = bundleFromJSON(
           bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY
         );
         const entity = toSignedEntity(bundle, bundles.ARTIFACT);
-        entity.timestamps = Array.from({ length: count }, () => ({
+        entity.timestamps = ids.map((id) => ({
           $case: 'timestamp-authority' as const,
-          timestamp: fromPartial<RFC3161Timestamp>({}),
+          // Only duplicate detection reads the DER; TSA verification is mocked.
+          timestamp: RFC3161Timestamp.parse(
+            Buffer.from([0x30, 0x03, 0x02, 0x01, id])
+          ),
         }));
         return entity;
       }
@@ -764,7 +767,7 @@ describe('Verifier', () => {
           });
 
         const subject = new Verifier(trustMaterial, { timestampThreshold: 2 });
-        expect(() => subject.verify(entityWithTimestamps(2))).toThrow(
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).toThrow(
           'expected 2 timestamps, got 1'
         );
       });
@@ -784,7 +787,7 @@ describe('Verifier', () => {
           });
 
         const subject = new Verifier(trustMaterial, { timestampThreshold: 2 });
-        expect(() => subject.verify(entityWithTimestamps(2))).not.toThrow();
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).not.toThrow();
       });
 
       it('checks the signing key against every timestamp from an authority', () => {
@@ -809,7 +812,7 @@ describe('Verifier', () => {
         };
         const subject = new Verifier(material);
 
-        expect(() => subject.verify(entityWithTimestamps(2))).toThrow(
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).toThrow(
           'Public key is not valid for timestamp'
         );
       });
@@ -829,7 +832,7 @@ describe('Verifier', () => {
           });
 
         const subject = new Verifier(trustMaterial, { timestampThreshold: 2 });
-        expect(() => subject.verify(entityWithTimestamps(2))).toThrow(
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).toThrow(
           'expected 2 timestamps, got 1'
         );
       });
@@ -841,7 +844,7 @@ describe('Verifier', () => {
           timestamp,
         });
 
-        expect(() => subject.verify(entityWithTimestamps(2))).toThrow(
+        expect(() => subject.verify(entityWithTimestamps([0, 0]))).toThrow(
           'duplicate timestamp'
         );
       });
