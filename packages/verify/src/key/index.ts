@@ -15,7 +15,10 @@ limitations under the License.
 */
 import { X509Certificate, crypto } from '@sigstore/core';
 import { VerificationError } from '../error';
-import { verifyCertificateChain } from './certificate';
+import {
+  verifyCertificateChain,
+  verifySigningCertificateProfile,
+} from './certificate';
 import { VerifiedSCTProvider, verifySCTs } from './sct';
 
 import type { ObjectIdentifierValuePair } from '@sigstore/protobuf-specs';
@@ -54,6 +57,8 @@ export function verifyCertificate(
   timestamps: Date[],
   trustMaterial: TrustMaterial
 ): CertificateVerificationResult {
+  verifySigningCertificateProfile(leaf);
+
   // Check that leaf certificate chains to a trusted CA
   let path: X509Certificate[] = [];
   timestamps.forEach((timestamp) => {
