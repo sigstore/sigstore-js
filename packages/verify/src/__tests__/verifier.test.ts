@@ -741,6 +741,7 @@ describe('Verifier', () => {
         const bundle = bundleFromJSON(
           bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY
         );
+        bundle.verificationMaterial.tlogEntries = [];
         const entity = toSignedEntity(bundle, bundles.ARTIFACT);
         entity.timestamps = ids.map((id) => ({
           $case: 'timestamp-authority' as const,
@@ -786,7 +787,10 @@ describe('Verifier', () => {
             timestamp,
           });
 
-        const subject = new Verifier(trustMaterial, { timestampThreshold: 2 });
+        const subject = new Verifier(trustMaterial, {
+          timestampThreshold: 2,
+          tlogThreshold: 0,
+        });
         expect(() => subject.verify(entityWithTimestamps([0, 1]))).not.toThrow();
       });
 
