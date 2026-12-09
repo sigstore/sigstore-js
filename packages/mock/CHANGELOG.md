@@ -1,5 +1,11 @@
 # @sigstore/mock
 
+## 0.13.3
+
+### Patch Changes
+
+- 1e998c8: Bump `jose` from 6.2.18 to 6.2.19
+
 ## 0.13.2
 
 ### Patch Changes

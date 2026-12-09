@@ -1,5 +1,15 @@
 # @sigstore/cli
 
+## 0.11.2
+
+### Patch Changes
+
+- 1e998c8: Bump `@oclif/core` from 5.1.12 to 5.1.15
+- Updated dependencies [d939a7e]
+- Updated dependencies [c69b935]
+  - sigstore@5.0.2
+  - @sigstore/sign@5.1.2
+
 ## 0.11.1
 
 ### Patch Changes

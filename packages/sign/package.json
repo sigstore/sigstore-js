@@ -1,6 +1,6 @@
 {
   "name": "@sigstore/sign",
-  "version": "5.1.1",
+  "version": "5.1.2",
   "description": "Sigstore signing library",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@sigstore/jest": "^0.0.0",
-    "@sigstore/mock": "^0.13.1",
+    "@sigstore/mock": "^0.13.3",
     "@sigstore/rekor-types": "^5.0.0",
     "@types/make-fetch-happen": "^10.0.4"
   },

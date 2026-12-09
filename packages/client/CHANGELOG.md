@@ -1,5 +1,19 @@
 # sigstore
 
+## 5.0.2
+
+### Patch Changes
+
+- d939a7e: Validate certificate extensions, match Fulcio v2 extension values, and count timestamps from distinct TSA URIs and transparency-log keys.
+- Updated dependencies [74793ee]
+- Updated dependencies [d939a7e]
+- Updated dependencies [c69b935]
+- Updated dependencies [168f412]
+- Updated dependencies [878d920]
+- Updated dependencies [74793ee]
+  - @sigstore/verify@4.1.5
+  - @sigstore/sign@5.1.2
+
 ## 5.0.1
 
 ### Patch Changes
