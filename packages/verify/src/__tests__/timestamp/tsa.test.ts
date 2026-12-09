@@ -1,5 +1,6 @@
 import { ASN1Obj, RFC3161Timestamp, X509Certificate } from '@sigstore/core';
 import { VerificationError } from '../../error';
+import { getTSATimestamp } from '../../timestamp';
 import { verifyRFC3161Timestamp } from '../../timestamp/tsa';
 import { CertAuthority } from '../../trust';
 
@@ -60,6 +61,15 @@ AiB13l000lcAWegsMFZJmPEpKNCndg9LC4ttahNN7REmjw==
       expect(
         verifyRFC3161Timestamp(ts, artifact, [invalid, certAuthority])
       ).toBe(certAuthority);
+    });
+
+    it('uses an empty URI when the timestamp authority has no URI', () => {
+      const { certChain, validFor } = certAuthority;
+      expect(getTSATimestamp(ts, artifact, [{ certChain, validFor }])).toEqual({
+        type: 'timestamp-authority',
+        uri: '',
+        timestamp: ts.signingTime,
+      });
     });
 
     it('accepts a timestamping certificate with content commitment usage', () => {

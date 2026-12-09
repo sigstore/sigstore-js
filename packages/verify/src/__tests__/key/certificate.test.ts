@@ -227,27 +227,53 @@ describe('verifyCertificateChain', () => {
       expect(() => verifier.verify()).not.toThrow();
     });
 
-    it('enforces a critical extended key usage', () => {
-      const leaf = X509Certificate.parse(certificates.leaf);
-      const extensions = leaf.extensions.filter(
-        (extension) => extension.subs[0].toOID() !== '2.5.29.37'
-      );
-      const serverAuth = ASN1Obj.parseBuffer(
-        Buffer.from('30160603551d250101ff040c300a06082b06010505070301', 'hex')
-      );
-      jest
-        .spyOn(leaf, 'extensions', 'get')
-        .mockReturnValue([...extensions, serverAuth]);
+    describe('extended key usage', () => {
+      const criticalServerAuth = '30160603551d250101ff040c300a06082b06010505070301';
+      const emptyUsage = '30090603551d2504023000';
 
-      const verifier = new CertificateChainVerifier({
-        trustedCerts: [rootCert, intCert],
-        untrustedCert: leaf,
-        timestamp,
-        purpose: 'code-signing',
+      it.each([
+        {
+          name: 'rejects a critical usage without a purpose',
+          purpose: undefined,
+          der: criticalServerAuth,
+          message: 'cannot verify critical extended key usage without a purpose',
+        },
+        {
+          name: 'rejects a usage that does not permit the required purpose',
+          purpose: 'code-signing',
+          der: criticalServerAuth,
+          message: 'certificate extended key usage does not permit this purpose',
+        },
+        {
+          name: 'rejects an empty usage sequence',
+          purpose: 'code-signing',
+          der: emptyUsage,
+          message: 'invalid extended key usage',
+        },
+        {
+          name: 'requires timestamping usage on the leaf',
+          purpose: 'timestamping',
+          der: undefined,
+          message: 'missing timestamping extended key usage',
+        },
+      ] as const)('$name', ({ purpose, der, message }) => {
+        const leaf = X509Certificate.parse(certificates.leaf);
+        const extensions = leaf.extensions.filter(
+          (extension) => extension.subs[0].toOID() !== '2.5.29.37'
+        );
+        if (der) {
+          extensions.push(ASN1Obj.parseBuffer(Buffer.from(der, 'hex')));
+        }
+        jest.spyOn(leaf, 'extensions', 'get').mockReturnValue(extensions);
+
+        const verifier = new CertificateChainVerifier({
+          trustedCerts: [rootCert, intCert],
+          untrustedCert: leaf,
+          timestamp,
+          purpose,
+        });
+        expect(() => verifier.verify()).toThrow(message);
       });
-      expect(() => verifier.verify()).toThrow(
-        'certificate extended key usage does not permit this purpose'
-      );
     });
 
     it('rejects a signing certificate without digital signature key usage', () => {
