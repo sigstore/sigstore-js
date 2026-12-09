@@ -1,5 +1,11 @@
 # @sigstore/sign
 
+## 5.1.3
+
+### Patch Changes
+
+- c7a4f70: Bump minimum `@sigstore/core` version to 4.0.2
+
 ## 5.1.2
 
 ### Patch Changes
