@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 import { bundleFromJSON, TransparencyLogEntry } from '@sigstore/bundle';
-import { crypto, json, pem } from '@sigstore/core';
+import { crypto, json, pem, RFC3161Timestamp } from '@sigstore/core';
 import { PublicKeyDetails } from '@sigstore/protobuf-specs';
 import { fromPartial } from '@total-typescript/shoehorn';
 import assert from 'assert';
@@ -23,9 +23,16 @@ import { toSignedEntity } from '../bundle';
 import { PolicyError, VerificationError } from '../error';
 import { CertificateIdentity } from '../shared.types';
 import { TrustMaterial, toTrustMaterial } from '../trust';
+import * as timestampVerification from '../timestamp';
 import { Verifier } from '../verifier';
 import * as bundles from './__fixtures__/bundles';
 import { trustedRoot } from './__fixtures__/trust';
+
+jest.mock('../timestamp', () => {
+  const actual =
+    jest.requireActual<typeof import('../timestamp')>('../timestamp');
+  return { ...actual, getTSATimestamp: jest.fn(actual.getTSATimestamp) };
+});
 
 describe('Verifier', () => {
   describe('constructor', () => {
@@ -594,6 +601,43 @@ describe('Verifier', () => {
         expect(() => subject.verify(toSignedEntity(bundle))).not.toThrow();
       });
 
+      it('counts integrated timestamps from the same log only once', () => {
+        const bundle = bundleFromJSON(
+          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+        );
+        const log = createLog();
+        const body =
+          bundle.verificationMaterial.tlogEntries[0].canonicalizedBody;
+        const entries = createEntries(log, [
+          body,
+          Buffer.concat([body, Buffer.from('\n')]),
+        ]);
+        for (const [index, entry] of entries.entries()) {
+          entry.integratedTime = String(1667957590 + index);
+          const payload = {
+            body: entry.canonicalizedBody.toString('base64'),
+            integratedTime: Number(entry.integratedTime),
+            logIndex: Number(entry.logIndex),
+            logID: entry.logId.keyId.toString('hex'),
+          };
+          entry.inclusionPromise = {
+            signedEntryTimestamp: sign(
+              null,
+              Buffer.from(json.canonicalize(payload)),
+              log.privateKey
+            ),
+          };
+        }
+        bundle.verificationMaterial.tlogEntries = entries;
+        bundle.verificationMaterial.timestampVerificationData = undefined;
+        const material = { ...trustMaterial, tlogs: [log.authority] };
+        const subject = new Verifier(material, { timestampThreshold: 2 });
+
+        expect(() =>
+          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
+        ).toThrow('expected 2 timestamps, got 1');
+      });
+
       it.each(['promise-only', 'proof-and-promise'])(
         'rejects identical bodies with %s inclusion at different indices',
         (inclusion) => {
@@ -676,6 +720,136 @@ describe('Verifier', () => {
         expect(() => subject.verify(signedEntity)).toThrowWithCode(
           VerificationError,
           'TIMESTAMP_ERROR'
+        );
+      });
+    });
+
+    describe('when counting timestamp authorities', () => {
+      const timestamp = new Date('2022-11-09T01:33:10.000Z');
+
+      afterEach(() => {
+        jest.mocked(timestampVerification.getTSATimestamp).mockReset();
+        jest
+          .mocked(timestampVerification.getTSATimestamp)
+          .mockImplementation(
+            jest.requireActual<typeof import('../timestamp')>('../timestamp')
+              .getTSATimestamp
+          );
+      });
+
+      function entityWithTimestamps(ids: number[]) {
+        const bundle = bundleFromJSON(
+          bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY
+        );
+        bundle.verificationMaterial.tlogEntries = [];
+        const entity = toSignedEntity(bundle, bundles.ARTIFACT);
+        entity.timestamps = ids.map((id) => ({
+          $case: 'timestamp-authority' as const,
+          // Only duplicate detection reads the DER; TSA verification is mocked.
+          timestamp: RFC3161Timestamp.parse(
+            Buffer.from([0x30, 0x03, 0x02, 0x01, id])
+          ),
+        }));
+        return entity;
+      }
+
+      it('does not count two timestamps from one authority twice', () => {
+        jest
+          .mocked(timestampVerification.getTSATimestamp)
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: 'https://tsa.example',
+            timestamp,
+          })
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: 'https://tsa.example',
+            timestamp: new Date(timestamp.getTime() + 1000),
+          });
+
+        const subject = new Verifier(trustMaterial, { timestampThreshold: 2 });
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).toThrow(
+          'expected 2 timestamps, got 1'
+        );
+      });
+
+      it('counts timestamps from distinct authorities', () => {
+        jest
+          .mocked(timestampVerification.getTSATimestamp)
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: 'https://one.example',
+            timestamp,
+          })
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: 'https://two.example',
+            timestamp,
+          });
+
+        const subject = new Verifier(trustMaterial, {
+          timestampThreshold: 2,
+          tlogThreshold: 0,
+        });
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).not.toThrow();
+      });
+
+      it('checks the signing key against every timestamp from an authority', () => {
+        jest
+          .mocked(timestampVerification.getTSATimestamp)
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: 'https://tsa.example',
+            timestamp,
+          })
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: 'https://tsa.example',
+            timestamp: new Date(timestamp.getTime() + 1000),
+          });
+        const material = {
+          ...trustMaterial,
+          publicKey: () => ({
+            publicKey,
+            validFor: (date: Date) => date.getTime() <= timestamp.getTime(),
+          }),
+        };
+        const subject = new Verifier(material);
+
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).toThrow(
+          'Public key is not valid for timestamp'
+        );
+      });
+
+      it('counts authorities without a URI only once', () => {
+        jest
+          .mocked(timestampVerification.getTSATimestamp)
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: '',
+            timestamp,
+          })
+          .mockReturnValueOnce({
+            type: 'timestamp-authority',
+            uri: '',
+            timestamp: new Date(timestamp.getTime() + 1000),
+          });
+
+        const subject = new Verifier(trustMaterial, { timestampThreshold: 2 });
+        expect(() => subject.verify(entityWithTimestamps([0, 1]))).toThrow(
+          'expected 2 timestamps, got 1'
+        );
+      });
+
+      it('rejects repeated identical timestamps', () => {
+        jest.mocked(timestampVerification.getTSATimestamp).mockReturnValue({
+          type: 'timestamp-authority',
+          uri: 'https://tsa.example',
+          timestamp,
+        });
+
+        expect(() => subject.verify(entityWithTimestamps([0, 0]))).toThrow(
+          'duplicate timestamp'
         );
       });
     });

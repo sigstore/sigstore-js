@@ -29,7 +29,6 @@ const SUPPORTED_CRITICAL_EXTENSIONS = new Set([
   '2.5.29.15', // Key Usage
   '2.5.29.17', // Subject Alternative Name
   '2.5.29.19', // Basic Constraints
-  '2.5.29.35', // Authority Key Identifier
   EXTENSION_OID_EXTENDED_KEY_USAGE,
   EXTENSION_OID_SCT,
 ]);
@@ -58,7 +57,8 @@ export function verifySigningCertificateProfile(leaf: X509Certificate): void {
 export function verifyCertificateChain(
   timestamp: Date,
   leaf: X509Certificate,
-  certificateAuthorities: CertAuthority[]
+  certificateAuthorities: CertAuthority[],
+  purpose?: 'code-signing' | 'timestamping'
 ): X509Certificate[] {
   // Filter list of trusted CAs to those which are valid for the given
   // timestamp
@@ -72,6 +72,7 @@ export function verifyCertificateChain(
         trustedCerts: ca.certChain,
         untrustedCert: leaf,
         timestamp,
+        purpose,
       });
       return verifier.verify();
     } catch (err) {
@@ -92,6 +93,7 @@ interface CertificateChainVerifierOptions {
   trustedCerts: X509Certificate[];
   untrustedCert: X509Certificate;
   timestamp: Date;
+  purpose?: 'code-signing' | 'timestamping';
 }
 
 export class CertificateChainVerifier {
@@ -99,6 +101,7 @@ export class CertificateChainVerifier {
   private trustedCerts: X509Certificate[];
   private localCerts: X509Certificate[];
   private timestamp: Date;
+  private purpose?: 'code-signing' | 'timestamping';
 
   constructor(opts: CertificateChainVerifierOptions) {
     this.untrustedCert = opts.untrustedCert;
@@ -108,6 +111,7 @@ export class CertificateChainVerifier {
       opts.untrustedCert,
     ]);
     this.timestamp = opts.timestamp;
+    this.purpose = opts.purpose;
   }
 
   public verify(): X509Certificate[] {
@@ -260,20 +264,108 @@ export class CertificateChainVerifier {
       });
     }
 
-    // Reject any certificate with a critical extension we don't process
-    for (const cert of path) {
-      for (const ext of cert.extensions) {
-        const oid = ext.subs[0].toOID();
+    const requiredEKU =
+      this.purpose === 'timestamping'
+        ? '1.3.6.1.5.5.7.3.8'
+        : this.purpose === 'code-signing'
+          ? EKU_OID_CODE_SIGNING
+          : undefined;
+
+    for (const [index, cert] of path.entries()) {
+      const seen = new Set<string>();
+      for (const extension of cert.extensions) {
         if (
-          cert.extension(oid)?.critical &&
-          !SUPPORTED_CRITICAL_EXTENSIONS.has(oid)
+          (extension.subs.length !== 2 && extension.subs.length !== 3) ||
+          !extension.subs[extension.subs.length - 1].tag.isOctetString()
         ) {
           throw new VerificationError({
             code: 'CERTIFICATE_ERROR',
-            message: `unsupported critical extension: ${oid}`,
+            message: 'invalid certificate extension',
+          });
+        }
+        const oid = extension.subs[0].toOID();
+        if (seen.has(oid)) {
+          throw new VerificationError({
+            code: 'CERTIFICATE_ERROR',
+            message: `duplicate certificate extension: ${oid}`,
+          });
+        }
+        seen.add(oid);
+        const critical =
+          extension.subs.length === 3 && extension.subs[1].toBoolean();
+        if (critical && !SUPPORTED_CRITICAL_EXTENSIONS.has(oid)) {
+          throw new VerificationError({
+            code: 'CERTIFICATE_ERROR',
+            message: `unsupported critical certificate extension: ${oid}`,
           });
         }
       }
+
+      const eku = cert.extension(EXTENSION_OID_EXTENDED_KEY_USAGE);
+      if (eku) {
+        if (!requiredEKU && eku.critical) {
+          throw new VerificationError({
+            code: 'CERTIFICATE_ERROR',
+            message:
+              'cannot verify critical extended key usage without a purpose',
+          });
+        }
+        const sequence = eku.valueObj.subs[0];
+        if (
+          !sequence ||
+          !sequence.tag.isUniversal() ||
+          sequence.tag.number !== 16 ||
+          sequence.subs.length === 0
+        ) {
+          throw new VerificationError({
+            code: 'CERTIFICATE_ERROR',
+            message: 'invalid extended key usage',
+          });
+        }
+        const usages = sequence.subs.map((usage) => usage.toOID());
+        if (
+          requiredEKU &&
+          !usages.includes(requiredEKU) &&
+          !usages.includes('2.5.29.37.0')
+        ) {
+          throw new VerificationError({
+            code: 'CERTIFICATE_ERROR',
+            message:
+              'certificate extended key usage does not permit this purpose',
+          });
+        }
+        if (
+          index === 0 &&
+          this.purpose === 'timestamping' &&
+          (!eku.critical || usages.length !== 1 || usages[0] !== requiredEKU)
+        ) {
+          throw new VerificationError({
+            code: 'CERTIFICATE_ERROR',
+            message: 'invalid timestamping extended key usage',
+          });
+        }
+      } else if (index === 0 && this.purpose === 'timestamping') {
+        throw new VerificationError({
+          code: 'CERTIFICATE_ERROR',
+          message: 'missing timestamping extended key usage',
+        });
+      }
+    }
+
+    const leafKeyUsage = path[0].extKeyUsage;
+    if (
+      this.purpose &&
+      leafKeyUsage &&
+      !leafKeyUsage.digitalSignature &&
+      !(
+        this.purpose === 'timestamping' &&
+        leafKeyUsage.valueObj.subs[0].toBitString()[1] === 1
+      )
+    ) {
+      throw new VerificationError({
+        code: 'CERTIFICATE_ERROR',
+        message: 'certificate key usage does not permit digital signatures',
+      });
     }
 
     // The leaf must not be a CA unless it is itself the trust anchor

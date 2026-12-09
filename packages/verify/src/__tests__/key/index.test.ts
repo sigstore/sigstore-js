@@ -17,6 +17,7 @@ import { X509Certificate, crypto } from '@sigstore/core';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { VerificationError } from '../../error';
 import { verifyCertificate, verifyPublicKey } from '../../key';
+import { verifyOIDs } from '../../policy';
 
 import type { CertAuthority, TLogAuthority, TrustMaterial } from '../../trust';
 
@@ -137,6 +138,21 @@ describe('verifyCertificate', () => {
       );
       expect(result.signer.key).toBeDefined();
     });
+
+    it('matches the plaintext value of a legacy Fulcio extension', () => {
+      const result = verifyCertificate(leaf, timestamps, trustMaterial);
+      expect(() =>
+        verifyOIDs(
+          [
+            {
+              oid: { id: [1, 3, 6, 1, 4, 1, 57264, 1, 1] },
+              value: Buffer.from('https://github.com/login/oauth'),
+            },
+          ],
+          result.signer.identity?.oids
+        )
+      ).not.toThrow();
+    });
   });
 
   describe('when everything is valid (new-style cert)', () => {
@@ -162,6 +178,21 @@ describe('verifyCertificate', () => {
         'https://token.actions.githubusercontent.com'
       );
       expect(result.signer.key).toBeDefined();
+    });
+
+    it('matches the plaintext value of a Fulcio v2 extension', () => {
+      const result = verifyCertificate(leaf, timestamps, trustMaterial);
+      expect(() =>
+        verifyOIDs(
+          [
+            {
+              oid: { id: [1, 3, 6, 1, 4, 1, 57264, 1, 8] },
+              value: Buffer.from('https://token.actions.githubusercontent.com'),
+            },
+          ],
+          result.signer.identity?.oids
+        )
+      ).not.toThrow();
     });
   });
 
