@@ -44,7 +44,7 @@
   },
   "devDependencies": {
     "make-fetch-happen": "^16.0.2",
-    "oclif": "^6.0.15",
+    "oclif": "^6.0.19",
     "ts-node": "^10.9.2",
     "tslib": "^2.9.1"
   },
