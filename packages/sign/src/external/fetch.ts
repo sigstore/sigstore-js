@@ -31,10 +31,81 @@ const {
 
 type Response = Awaited<ReturnType<typeof fetch>>;
 type Retry = FetchOptions['retry'];
+type SignFetchOptions = Omit<FetchOptions, 'headers' | 'body'> & {
+  headers?: Record<string, string>;
+  body?: string;
+};
+
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+const DEFAULT_MAX_REDIRECTS = 20;
+
+export async function fetchWithSameOriginRedirects(
+  url: string,
+  options: SignFetchOptions
+): Promise<Response> {
+  const origin = new URL(url).origin;
+  const headers = { ...options.headers };
+  let currentURL = url;
+  let method = (options.method || 'GET').toUpperCase();
+  let body = options.body;
+
+  for (let redirects = 0; ; redirects++) {
+    const response = await fetch(currentURL, {
+      ...options,
+      method,
+      headers,
+      body,
+      redirect: 'manual',
+    });
+
+    if (!REDIRECT_STATUSES.includes(response.status)) {
+      return response;
+    }
+
+    const location = response.headers.get(HTTP2_HEADER_LOCATION);
+    response.body?.resume();
+    if (!location) {
+      throw new HTTPError({
+        status: response.status,
+        message: 'redirect location is missing',
+      });
+    }
+
+    const target = new URL(location, currentURL);
+    if (target.origin !== origin) {
+      throw new HTTPError({
+        status: response.status,
+        message: 'cross-origin redirect refused',
+        location: target.href,
+      });
+    }
+    if (redirects >= (options.follow ?? DEFAULT_MAX_REDIRECTS)) {
+      throw new HTTPError({
+        status: response.status,
+        message: 'maximum redirects exceeded',
+      });
+    }
+
+    if (
+      response.status === 303 ||
+      (method === 'POST' && [301, 302].includes(response.status))
+    ) {
+      method = 'GET';
+      body = undefined;
+      for (const header of Object.keys(headers)) {
+        if (header.toLowerCase() === 'content-length') {
+          delete headers[header];
+        }
+      }
+    }
+
+    currentURL = target.href;
+  }
+}
 
 export async function fetchWithRetry(
   url: string,
-  options: FetchOptions
+  options: SignFetchOptions & { sameOriginRedirects?: boolean }
 ): Promise<Response> {
   return promiseRetry<Response>(async (retry, attemptNum) => {
     const method = options.method || 'POST';
@@ -43,13 +114,19 @@ export async function fetchWithRetry(
       ...options.headers,
     };
 
-    const response = await fetch(url, {
+    const fetcher = options.sameOriginRedirects
+      ? fetchWithSameOriginRedirects
+      : fetch;
+    const response = await fetcher(url, {
       method,
       headers,
       body: options.body,
       timeout: options.timeout,
       retry: false, // We're handling retries ourselves
     }).catch((reason) => {
+      if (reason instanceof HTTPError) {
+        throw reason;
+      }
       log.http(
         'fetch',
         `${method} ${url} attempt ${attemptNum} failed with ${reason}`

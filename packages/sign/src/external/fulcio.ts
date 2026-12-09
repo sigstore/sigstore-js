@@ -69,6 +69,7 @@ export class Fulcio {
       body: JSON.stringify(request),
       timeout,
       retry,
+      sameOriginRedirects: true,
     });
 
     return response.json();

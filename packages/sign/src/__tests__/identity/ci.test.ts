@@ -63,6 +63,90 @@ describe('CIContextProvider', () => {
       });
     });
 
+    describe('when the GHA token endpoint redirects', () => {
+      const originalURL = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+      const originalToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+      const originalSigstoreToken = process.env.SIGSTORE_ID_TOKEN;
+      const originalBuildkite = process.env.BUILDKITE;
+      const baseURL = 'http://localhost:8080';
+      const otherOrigin = 'http://localhost:8081';
+
+      beforeEach(() => {
+        process.env.ACTIONS_ID_TOKEN_REQUEST_URL = `${baseURL}/token`;
+        process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'request-token';
+        delete process.env.SIGSTORE_ID_TOKEN;
+        delete process.env.BUILDKITE;
+      });
+
+      afterEach(() => {
+        for (const [key, value] of Object.entries({
+          ACTIONS_ID_TOKEN_REQUEST_URL: originalURL,
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: originalToken,
+          SIGSTORE_ID_TOKEN: originalSigstoreToken,
+          BUILDKITE: originalBuildkite,
+        })) {
+          if (value === undefined) {
+            delete process.env[key];
+          } else {
+            process.env[key] = value;
+          }
+        }
+        nock.cleanAll();
+      });
+
+      it.each([301, 302, 303, 307, 308])(
+        'refuses a %i redirect to another port without forwarding authorization',
+        async (status) => {
+          const original = nock(baseURL)
+            .get('/token')
+            .query({ audience: 'sigstore' })
+            .matchHeader('authorization', 'Bearer request-token')
+            .reply(status, '', { Location: `${otherOrigin}/token` });
+          const destination = nock(otherOrigin)
+            .get('/token')
+            .matchHeader('authorization', 'Bearer request-token')
+            .reply(200, { value: 'redirected-token' });
+
+          await expect(subject.getToken()).rejects.toBe(
+            'CI: no tokens available'
+          );
+          expect(original.isDone()).toBe(true);
+          expect(destination.isDone()).toBe(false);
+        }
+      );
+
+      it('follows a same-origin redirect with authorization', async () => {
+        const scope = nock(baseURL)
+          .get('/token')
+          .query({ audience: 'sigstore' })
+          .reply(307, '', { Location: '/redirected' })
+          .get('/redirected')
+          .matchHeader('authorization', 'Bearer request-token')
+          .reply(200, { value: 'redirected-token' });
+
+        await expect(subject.getToken()).resolves.toBe('redirected-token');
+        expect(scope.isDone()).toBe(true);
+      });
+
+      it('refuses a redirect that downgrades the protocol', async () => {
+        process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://localhost/token';
+        const original = nock('https://localhost')
+          .get('/token')
+          .query({ audience: 'sigstore' })
+          .reply(307, '', { Location: 'http://localhost/token' });
+        const destination = nock('http://localhost')
+          .get('/token')
+          .matchHeader('authorization', 'Bearer request-token')
+          .reply(200, { value: 'redirected-token' });
+
+        await expect(subject.getToken()).rejects.toBe(
+          'CI: no tokens available'
+        );
+        expect(original.isDone()).toBe(true);
+        expect(destination.isDone()).toBe(false);
+      });
+    });
+
     describe('when running in Buildkite', () => {
       beforeEach(() => {
         process.env.BUILDKITE = 'true';

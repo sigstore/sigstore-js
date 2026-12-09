@@ -44,6 +44,38 @@ describe('postWithRetry', () => {
         .reply(200, responseBody);
     });
 
+    it('continues to follow cross-origin redirects for other clients', async () => {
+      const target = 'https://redirect.example.com';
+      const original = nock(baseURL)
+        .post(path)
+        .reply(307, '', { Location: `${target}${path}` });
+      const destination = nock(target).post(path).reply(200, responseBody);
+
+      const response = await fetchWithRetry(url, { body: 'data' });
+
+      expect(await response.json()).toEqual(responseBody);
+      expect(original.isDone()).toBe(true);
+      expect(destination.isDone()).toBe(true);
+    });
+
+    it('drops the content-length header when a redirect converts POST to GET', async () => {
+      const redirect = nock(baseURL)
+        .post(path, 'data')
+        .reply(303, '', { Location: '/redirected' })
+        .get('/redirected')
+        .matchHeader('content-length', (value) => value === undefined)
+        .reply(200, responseBody);
+
+      const response = await fetchWithRetry(url, {
+        headers: { 'Content-Length': '4' },
+        body: 'data',
+        sameOriginRedirects: true,
+      });
+
+      expect(await response.json()).toEqual(responseBody);
+      expect(redirect.isDone()).toBe(true);
+    });
+
     it('calls fetch with the correct arguments', async () => {
       const response = await fetchWithRetry(url, {
         headers,
