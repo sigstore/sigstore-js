@@ -13,9 +13,11 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
+import { bundleToJSON } from '@sigstore/bundle';
 import type { SerializedBundle } from '@sigstore/bundle';
 import { restoreNock } from '@sigstore/jest';
 import { mockFulcio, mockRekor, mockTSA } from '@sigstore/mock';
+import { DSSEBundleBuilder, RekorWitness } from '@sigstore/sign';
 import { VerificationError } from '@sigstore/verify';
 import { fromPartial } from '@total-typescript/shoehorn';
 import mocktuf, { Target } from '@tufjs/repo-mock';
@@ -24,6 +26,7 @@ import * as invalidBundles from './__fixtures__/bundles/invalid';
 import * as validBundles from './__fixtures__/bundles/valid';
 import { trustedRoot } from './__fixtures__/trust';
 
+import crypto from 'crypto';
 import path from 'path';
 import type { SignOptions, VerifyOptions } from '../config';
 
@@ -156,6 +159,79 @@ describe('signAttestation (non-legacy)', () => {
   });
 });
 
+// Creates a DSSE bundle signed with a test key and logged to a mock Rekor
+// instance. Returns the bundle, the signing key, and a trusted root that
+// includes the mock log.
+async function keySignedBundle() {
+  const signingKey = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const logKey = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const publicKey = signingKey.publicKey
+    .export({ type: 'spki', format: 'pem' })
+    .toString();
+
+  await mockRekor({ baseURL: rekorURL, keyPair: logKey });
+  const builder = new DSSEBundleBuilder({
+    signer: {
+      sign: async (data) => ({
+        signature: crypto.sign('sha256', data, signingKey.privateKey),
+        key: { $case: 'publicKey', publicKey, hint: 'test-key' },
+      }),
+    },
+    // The mock Rekor stores intoto entries as submitted, which matches the
+    // canonical form
+    witnesses: [
+      new RekorWitness({
+        rekorBaseURL: rekorURL,
+        entryType: 'intoto',
+        retry: 0,
+      }),
+    ],
+  });
+  const bundle = await builder.create({
+    data: Buffer.from('Hello, world!'),
+    type: 'text/plain',
+  });
+
+  const logPublicKey = logKey.publicKey.export({ type: 'spki', format: 'der' });
+  const root = {
+    ...trustedRoot,
+    tlogs: [
+      {
+        baseUrl: rekorURL,
+        hashAlgorithm: 'SHA2_256',
+        publicKey: {
+          rawBytes: logPublicKey.toString('base64'),
+          keyDetails: 'PKIX_ECDSA_P256_SHA_256',
+          validFor: { start: '2000-01-01T00:00:00Z' },
+        },
+        logId: {
+          keyId: crypto
+            .createHash('sha256')
+            .update(logPublicKey)
+            .digest()
+            .toString('base64'),
+        },
+      },
+    ],
+  };
+
+  return { bundle: bundleToJSON(bundle), publicKey, root };
+}
+
+// Serves the given trusted root from a mock TUF repository
+function tufOptionsFor(root: object) {
+  const tufRepo = mocktuf(
+    { name: 'trusted_root.json', content: Buffer.from(JSON.stringify(root)) },
+    { metadataPathPrefix: '' }
+  );
+  const options: VerifyOptions = {
+    tufMirrorURL: tufRepo.baseURL,
+    tufCachePath: tufRepo.cachePath,
+    tufRootPath: path.join(tufRepo.cachePath, 'root.json'),
+  };
+  return { tufRepo, options };
+}
+
 describe('#verify', () => {
   let tufRepo: ReturnType<typeof mocktuf> | undefined;
   let tufOptions: VerifyOptions | undefined;
@@ -192,19 +268,20 @@ describe('#verify', () => {
     }, 10000);
   });
 
-  describe('when the bundle is a valid v0.1 DSSE bundle with public key', () => {
-    const bundle: SerializedBundle = fromPartial(
-      validBundles.v1.dsse.withPublicKey
-    );
-    const options: VerifyOptions = {
-      ...tufOptions,
-      keySelector: (hint: string) => validBundles.publicKeys[hint],
-      retry: 0,
-      timeout: 0,
-    };
-
+  describe('when the bundle is a valid DSSE bundle with public key', () => {
     it('returns a Signer object', async () => {
-      const result = await verify(bundle, options);
+      const { bundle, publicKey, root } = await keySignedBundle();
+      const tuf = tufOptionsFor(root);
+      const options: VerifyOptions = {
+        ...tuf.options,
+        keySelector: () => publicKey,
+        retry: 0,
+        timeout: 0,
+      };
+
+      const result = await verify(bundle, options).finally(() =>
+        tuf.tufRepo.teardown()
+      );
       expect(result).toBeDefined();
       expect(result).toHaveProperty('key');
       expect(result.key).toBeDefined();
@@ -392,16 +469,17 @@ describe('#verify - Signer object structure and properties', () => {
   });
 
   describe('when verifying with public key', () => {
-    const bundle: SerializedBundle = fromPartial(
-      validBundles.v1.dsse.withPublicKey
-    );
-    const options: VerifyOptions = {
-      ...tufOptions,
-      keySelector: (hint: string) => validBundles.publicKeys[hint],
-    };
-
     it('returns a Signer with key', async () => {
-      const result = await verify(bundle, options);
+      const { bundle, publicKey, root } = await keySignedBundle();
+      const tuf = tufOptionsFor(root);
+      const options: VerifyOptions = {
+        ...tuf.options,
+        keySelector: () => publicKey,
+      };
+
+      const result = await verify(bundle, options).finally(() =>
+        tuf.tufRepo.teardown()
+      );
 
       expect(result).toHaveProperty('key');
       expect(result.key).toBeDefined();

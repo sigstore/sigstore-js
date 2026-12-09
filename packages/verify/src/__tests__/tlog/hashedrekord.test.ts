@@ -21,6 +21,10 @@ import {
   verifyHashedRekordTLogBodyV2,
 } from '../../tlog/hashedrekord';
 import * as bundles from '../__fixtures__/bundles';
+import { signingKey } from '../__fixtures__/keys';
+import { crypto } from '@sigstore/core';
+import { generateKeyPairSync } from 'crypto';
+import type { SigningKey } from '../../shared.types';
 
 import { Entry } from '@sigstore/protobuf-specs/rekor/v2';
 import type { ProposedHashedRekordEntry } from '@sigstore/rekor-types';
@@ -37,7 +41,9 @@ describe('verifyHashedRekordTLogBody', () => {
     const content = signatureContent(bundle);
 
     it('does NOT throw an error', () => {
-      expect(verifyHashedRekordTLogBody(body, content)).toBeUndefined();
+      expect(
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toBeUndefined();
     });
   });
 
@@ -57,10 +63,9 @@ describe('verifyHashedRekordTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -79,10 +84,9 @@ describe('verifyHashedRekordTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -101,10 +105,9 @@ describe('verifyHashedRekordTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -123,10 +126,9 @@ describe('verifyHashedRekordTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -145,10 +147,79 @@ describe('verifyHashedRekordTLogBody', () => {
     });
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBody(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
+    });
+  });
+
+  describe('when the tlog entry records a different key', () => {
+    const bundle = bundleFromJSON(
+      bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT
+    );
+    const tlogEntry = bundle.verificationMaterial.tlogEntries[0];
+    const body: ProposedHashedRekordEntry = JSON.parse(
+      tlogEntry.canonicalizedBody.toString('utf8')
+    );
+    const content = signatureContent(bundle);
+    const otherKey = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .publicKey.export({ type: 'spki', format: 'pem' })
+      .toString();
+
+    beforeEach(() => {
+      body.spec.signature.publicKey = {
+        content: Buffer.from(otherKey).toString('base64'),
+      };
+    });
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrow('key mismatch');
+    });
+  });
+
+  describe('when the tlog entry key is not PEM-encoded', () => {
+    const bundle = bundleFromJSON(
+      bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT
+    );
+    const tlogEntry = bundle.verificationMaterial.tlogEntries[0];
+    const body: ProposedHashedRekordEntry = JSON.parse(
+      tlogEntry.canonicalizedBody.toString('utf8')
+    );
+    const content = signatureContent(bundle);
+
+    beforeEach(() => {
+      body.spec.signature.publicKey = {
+        content: Buffer.from('oops').toString('base64'),
+      };
+    });
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrow('key mismatch');
+    });
+  });
+
+  describe('when the tlog entry is missing the key', () => {
+    const bundle = bundleFromJSON(
+      bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT
+    );
+    const tlogEntry = bundle.verificationMaterial.tlogEntries[0];
+    const body: ProposedHashedRekordEntry = JSON.parse(
+      tlogEntry.canonicalizedBody.toString('utf8')
+    );
+    const content = signatureContent(bundle);
+
+    beforeEach(() => {
+      body.spec.signature.publicKey = undefined;
+    });
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyHashedRekordTLogBody(body, content, signingKey(bundle))
+      ).toThrow('key mismatch');
     });
   });
 });
@@ -160,13 +231,25 @@ describe('verifyHashedRekordTLogBodyV2', () => {
   const tlogEntry = bundle.verificationMaterial.tlogEntries[0];
   const content = signatureContent(bundle);
 
+  // This entry records only the public key of the bundle's signing certificate
+  const certKey = signingKey(bundle) as Extract<
+    SigningKey,
+    { $case: 'certificate' }
+  >;
+  const entryKey: SigningKey = {
+    $case: 'public-key',
+    key: crypto.createPublicKey(certKey.certificate.publicKey),
+  };
+
   describe('when everything is valid', () => {
     const body = Entry.fromJSON(
       JSON.parse(tlogEntry.canonicalizedBody.toString('utf8'))
     );
 
     it('does NOT throw an error', () => {
-      expect(verifyHashedRekordTLogBodyV2(body, content)).toBeUndefined();
+      expect(
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toBeUndefined();
     });
   });
 
@@ -178,10 +261,9 @@ describe('verifyHashedRekordTLogBodyV2', () => {
     body.spec = undefined;
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -194,10 +276,9 @@ describe('verifyHashedRekordTLogBodyV2', () => {
     body.spec = { spec: { $case: 'unknownSpec', unknownSpec: {} } };
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -212,10 +293,9 @@ describe('verifyHashedRekordTLogBodyV2', () => {
     };
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -228,10 +308,9 @@ describe('verifyHashedRekordTLogBodyV2', () => {
     delete body.spec.spec.hashedRekordV002.data.digest;
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -246,10 +325,9 @@ describe('verifyHashedRekordTLogBodyV2', () => {
     };
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
     });
   });
 
@@ -262,10 +340,36 @@ describe('verifyHashedRekordTLogBodyV2', () => {
     delete body.spec.spec.hashedRekordV002.signature.content;
 
     it('throws an error', () => {
-      expect(() => verifyHashedRekordTLogBodyV2(body, content)).toThrowWithCode(
-        VerificationError,
-        'TLOG_BODY_ERROR'
-      );
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toThrowWithCode(VerificationError, 'TLOG_BODY_ERROR');
+    });
+  });
+
+  describe('when the tlog entry does not record the signing certificate', () => {
+    const body = Entry.fromJSON(
+      JSON.parse(tlogEntry.canonicalizedBody.toString('utf8'))
+    );
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, certKey)
+      ).toThrow('key mismatch');
+    });
+  });
+
+  describe('when the tlog entry is missing the verifier', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const body: any = Entry.fromJSON(
+      JSON.parse(tlogEntry.canonicalizedBody.toString('utf8'))
+    );
+
+    delete body.spec.spec.hashedRekordV002.signature.verifier;
+
+    it('throws an error', () => {
+      expect(() =>
+        verifyHashedRekordTLogBodyV2(body, content, entryKey)
+      ).toThrow('key mismatch');
     });
   });
 });

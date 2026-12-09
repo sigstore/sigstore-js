@@ -20,18 +20,20 @@ import {
   HashedRekordLogEntryV002,
 } from '@sigstore/protobuf-specs/rekor/v2';
 import type { ProposedHashedRekordEntry } from '@sigstore/rekor-types';
-import type { SignatureContent } from '../shared.types';
+import type { SignatureContent, SigningKey } from '../shared.types';
+import { rekorV1KeyToDER, rekorV2VerifierToDER, verifyTLogKey } from './key';
 
 export const HASHEDREKORD_API_VERSION_V1 = '0.0.1';
 
 // Compare the given hashedrekord tlog entry to the given bundle
 export function verifyHashedRekordTLogBody(
   tlogEntry: ProposedHashedRekordEntry,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   switch (tlogEntry.apiVersion) {
     case HASHEDREKORD_API_VERSION_V1:
-      return verifyHashedrekord001TLogBody(tlogEntry, content);
+      return verifyHashedrekord001TLogBody(tlogEntry, content, signingKey);
     default:
       throw new VerificationError({
         code: 'TLOG_BODY_ERROR',
@@ -44,7 +46,8 @@ export function verifyHashedRekordTLogBody(
 // specifically for Rekor V2 entries.
 export function verifyHashedRekordTLogBodyV2(
   tlogEntry: Entry,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   const spec = tlogEntry.spec?.spec;
   if (!spec) {
@@ -56,7 +59,11 @@ export function verifyHashedRekordTLogBodyV2(
 
   switch (spec.$case) {
     case 'hashedRekordV002':
-      return verifyHashedrekord002TLogBody(spec.hashedRekordV002, content);
+      return verifyHashedrekord002TLogBody(
+        spec.hashedRekordV002,
+        content,
+        signingKey
+      );
     default:
       throw new VerificationError({
         code: 'TLOG_BODY_ERROR',
@@ -69,7 +76,8 @@ export function verifyHashedRekordTLogBodyV2(
 // signature
 function verifyHashedrekord001TLogBody(
   tlogEntry: Extract<ProposedHashedRekordEntry, { apiVersion: '0.0.1' }>,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   // Ensure that the bundles message signature matches the tlog entry
   const tlogSig = tlogEntry.spec.signature.content || '';
@@ -90,13 +98,20 @@ function verifyHashedrekord001TLogBody(
       message: 'digest mismatch',
     });
   }
+
+  // Ensure that the bundle's signing key matches the tlog entry
+  verifyTLogKey(
+    rekorV1KeyToDER(tlogEntry.spec.signature.publicKey?.content),
+    signingKey
+  );
 }
 
 // Compare the given hashedrekord v0.0.2 tlog entry to the given message
 // signature
 function verifyHashedrekord002TLogBody(
   spec: HashedRekordLogEntryV002,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   // Ensure that the bundles message signature matches the tlog entry
   const tlogSig = spec.signature?.content || Buffer.from('');
@@ -117,4 +132,7 @@ function verifyHashedrekord002TLogBody(
       message: 'digest mismatch',
     });
   }
+
+  // Ensure that the bundle's signing key matches the tlog entry
+  verifyTLogKey(rekorV2VerifierToDER(spec.signature?.verifier), signingKey);
 }

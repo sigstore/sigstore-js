@@ -32,6 +32,7 @@ import type {
   CertificateIdentity,
   SignedEntity,
   Signer,
+  SigningKey,
   VerificationPolicy,
 } from './shared.types';
 import type { TrustMaterial } from './trust';
@@ -82,7 +83,7 @@ export class Verifier {
     this.verifyLimits(entity);
     const timestamps = this.verifyTimestamps(entity);
     const signer = this.verifySigningKey(entity, timestamps);
-    this.verifyTLogs(entity);
+    this.verifyTLogs(entity, signer);
     this.verifySignature(entity, signer);
 
     if (policy) {
@@ -203,12 +204,19 @@ export class Verifier {
     }
   }
 
-  // Checks that the tlog entries are valid for the supplied content
-  private verifyTLogs({ signature: content, tlogEntries }: SignedEntity): void {
+  // Checks that the tlog entries are valid for the supplied content and signer
+  private verifyTLogs(
+    { signature: content, key, tlogEntries }: SignedEntity,
+    signer: Signer
+  ): void {
     const entryIDs = tlogEntries.map((entry) => ({
       logID: entry.logId.keyId,
       body: entry.canonicalizedBody,
     }));
+    const signingKey: SigningKey =
+      key.$case === 'certificate'
+        ? { $case: 'certificate', certificate: key.certificate }
+        : { $case: 'public-key', key: signer.key };
 
     // Check for duplicate entries so that repeated copies of a single entry
     // cannot be counted more than once toward the threshold. Inclusion
@@ -224,7 +232,7 @@ export class Verifier {
 
     tlogEntries.forEach((entry) => {
       verifyTLogInclusion(entry, this.trustMaterial.tlogs);
-      verifyTLogBody(entry, content);
+      verifyTLogBody(entry, content, signingKey);
     });
 
     if (entryIDs.length < this.options.tlogThreshold) {

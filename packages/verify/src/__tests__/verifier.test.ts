@@ -14,9 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 import { bundleFromJSON, TransparencyLogEntry } from '@sigstore/bundle';
-import { crypto, json } from '@sigstore/core';
+import { crypto, json, pem } from '@sigstore/core';
 import { PublicKeyDetails } from '@sigstore/protobuf-specs';
 import { fromPartial } from '@total-typescript/shoehorn';
+import assert from 'assert';
 import { generateKeyPairSync, sign } from 'crypto';
 import { toSignedEntity } from '../bundle';
 import { PolicyError, VerificationError } from '../error';
@@ -49,6 +50,83 @@ describe('Verifier', () => {
     const trustMaterial = toTrustMaterial(trustedRoot, keys);
     const subject = new Verifier(trustMaterial);
 
+    function createLog() {
+      const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+      const logID = crypto.digest(
+        'sha256',
+        publicKey.export({ type: 'spki', format: 'der' })
+      );
+      const authority = {
+        logID,
+        publicKey,
+        baseURL: 'https://test-log.example.com',
+        validFor: { start: new Date(0), end: new Date('2100-01-01') },
+      };
+      return { authority, privateKey };
+    }
+
+    // Returns a copy of the given message signature bundle whose only tlog
+    // entry is a hashedrekord entry recording the given PEM key or certificate,
+    // along with a verifier that trusts the log that issued the entry.
+    function withLoggedKey(
+      fixture: Parameters<typeof bundleFromJSON>[0],
+      entryKey: string
+    ) {
+      const bundle = bundleFromJSON(fixture);
+      assert(bundle.content.$case === 'messageSignature');
+      const { messageDigest, signature } = bundle.content.messageSignature;
+      const body = Buffer.from(
+        json.canonicalize({
+          apiVersion: '0.0.1',
+          kind: 'hashedrekord',
+          spec: {
+            data: {
+              hash: {
+                algorithm: 'sha256',
+                value: messageDigest.digest.toString('hex'),
+              },
+            },
+            signature: {
+              content: signature.toString('base64'),
+              publicKey: { content: Buffer.from(entryKey).toString('base64') },
+            },
+          },
+        })
+      );
+
+      const log = createLog();
+      const integratedTime =
+        bundle.verificationMaterial.tlogEntries[0].integratedTime;
+      const payload = {
+        body: body.toString('base64'),
+        integratedTime: Number(integratedTime),
+        logIndex: 0,
+        logID: log.authority.logID.toString('hex'),
+      };
+      bundle.verificationMaterial.tlogEntries = [
+        {
+          logIndex: '0',
+          logId: { keyId: log.authority.logID },
+          kindVersion: { kind: 'hashedrekord', version: '0.0.1' },
+          integratedTime,
+          inclusionPromise: {
+            signedEntryTimestamp: sign(
+              null,
+              Buffer.from(json.canonicalize(payload)),
+              log.privateKey
+            ),
+          },
+          canonicalizedBody: body,
+        },
+      ];
+
+      const verifier = new Verifier({
+        ...trustMaterial,
+        tlogs: [log.authority],
+      });
+      return { verifier, entity: toSignedEntity(bundle, bundles.ARTIFACT) };
+    }
+
     describe('when the certificate-signed message signature bundle is valid', () => {
       const subject = new Verifier(trustMaterial, {
         ctlogThreshold: 1,
@@ -66,13 +144,13 @@ describe('Verifier', () => {
     });
 
     describe('when the key-signed message signature bundle is valid', () => {
-      const bundle = bundleFromJSON(
-        bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY
+      const { verifier, entity } = withLoggedKey(
+        bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY,
+        bundles.PUBLIC_KEY
       );
-      const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
 
       it('returns without error', () => {
-        subject.verify(signedEntity);
+        verifier.verify(entity);
       });
     });
 
@@ -114,15 +192,72 @@ describe('Verifier', () => {
       });
     });
 
-    describe('when the certificate-signed Rekor v2 DSSE bundle is valid', () => {
+    describe('when the certificate-signed Rekor v2 hashedrekord entry records only the public key', () => {
       const bundle = bundleFromJSON(
         bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
       );
       const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
 
-      it('returns without error', () => {
-        subject.verify(signedEntity);
+      it('throws an error', () => {
+        expect(() => subject.verify(signedEntity)).toThrowWithCode(
+          VerificationError,
+          'TLOG_BODY_ERROR'
+        );
       });
+    });
+
+    describe('when the tlog entry records a different key than the bundle', () => {
+      const otherKey = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+        .publicKey.export({ type: 'spki', format: 'pem' })
+        .toString();
+      const certificate = pem.fromDER(
+        Buffer.from(
+          bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT.verificationMaterial
+            .x509CertificateChain.certificates[0].rawBytes,
+          'base64'
+        )
+      );
+
+      it('accepts a certificate bundle whose entry records its certificate', () => {
+        const { verifier, entity } = withLoggedKey(
+          bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT,
+          certificate
+        );
+        expect(() => verifier.verify(entity)).not.toThrow();
+      });
+
+      it.each([
+        [
+          'certificate',
+          'another key',
+          bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT,
+          otherKey,
+        ],
+        [
+          'certificate',
+          'only its public key',
+          bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT,
+          bundles.PUBLIC_KEY,
+        ],
+        [
+          'key',
+          'another key',
+          bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY,
+          otherKey,
+        ],
+        [
+          'key',
+          'a certificate',
+          bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY,
+          certificate,
+        ],
+      ])(
+        'rejects a %s bundle whose entry records %s',
+        (_, __, fixture, key) => {
+          const { verifier, entity } = withLoggedKey(fixture, key);
+          expect(() => verifier.verify(entity)).toThrow('key mismatch');
+        }
+      );
     });
 
     describe('when the a matching policy is specified', () => {
@@ -146,17 +281,17 @@ describe('Verifier', () => {
     });
 
     describe('when the a non-matching policy is specified', () => {
-      const bundle = bundleFromJSON(
-        bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY
+      const { verifier, entity } = withLoggedKey(
+        bundles.V1.MESSAGE_SIGNATURE.WITH_PUBLIC_KEY,
+        bundles.PUBLIC_KEY
       );
-      const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
       const policy = {
         subjectAlternativeName: 'foo@bar.com',
         extensions: {},
       } satisfies CertificateIdentity;
 
       it('throws an error', () => {
-        expect(() => subject.verify(signedEntity, policy)).toThrowWithCode(
+        expect(() => verifier.verify(entity, policy)).toThrowWithCode(
           PolicyError,
           'UNTRUSTED_SIGNER_ERROR'
         );
@@ -193,14 +328,14 @@ describe('Verifier', () => {
         timestampThreshold: 1,
       });
       const bundle = bundleFromJSON(
-        bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+        bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
       );
 
       bundle.verificationMaterial.tlogEntries.push({
         ...bundle.verificationMaterial.tlogEntries[0],
       });
 
-      const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
+      const signedEntity = toSignedEntity(bundle);
 
       it('throws an error', () => {
         expect(() => subject.verify(signedEntity)).toThrowWithCode(
@@ -286,67 +421,65 @@ describe('Verifier', () => {
     describe('when proof-only entries have unauthenticated metadata changes', () => {
       it('rejects a single entry when two entries are required', () => {
         const bundle = bundleFromJSON(
-          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+          bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
         );
         const subject = new Verifier(trustMaterial, { tlogThreshold: 2 });
 
-        expect(() =>
-          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-        ).toThrow('expected 2 tlog entries, got 1');
+        expect(() => subject.verify(toSignedEntity(bundle))).toThrow(
+          'expected 2 tlog entries, got 1'
+        );
       });
 
-      it.each(['547662', '0', '9007199254740993'])(
+      it.each(['544347', '0', '9007199254740993'])(
         'rejects a duplicate with top-level logIndex %s',
         (logIndex) => {
           const bundle = bundleFromJSON(
-            bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+            bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
           );
           const subject = new Verifier(trustMaterial, { tlogThreshold: 2 });
           const entry = bundle.verificationMaterial.tlogEntries[0];
           bundle.verificationMaterial.tlogEntries.push({ ...entry, logIndex });
 
-          expect(() =>
-            subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-          ).toThrow('duplicate tlog entry');
+          expect(() => subject.verify(toSignedEntity(bundle))).toThrow(
+            'duplicate tlog entry'
+          );
         }
       );
 
       it('accepts a single entry with different global and proof-local indices', () => {
         const bundle = bundleFromJSON(
-          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+          bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
         );
         bundle.verificationMaterial.tlogEntries[0].logIndex = '123456789';
 
-        expect(() =>
-          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-        ).not.toThrow();
+        expect(() => subject.verify(toSignedEntity(bundle))).not.toThrow();
       });
 
       it('rejects duplicates with equivalent proof-local index encodings', () => {
         const bundle = bundleFromJSON(
-          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+          bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
         );
         const entry = bundle.verificationMaterial.tlogEntries[0];
         const subject = new Verifier(trustMaterial, { tlogThreshold: 2 });
         bundle.verificationMaterial.tlogEntries.push({
           ...entry,
-          logIndex: '547662',
+          logIndex: '544347',
           inclusionProof: {
             ...entry.inclusionProof!,
-            logIndex: '0547661',
+            logIndex: '0544346',
           },
         });
 
-        expect(() =>
-          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-        ).toThrow('duplicate tlog entry');
+        expect(() => subject.verify(toSignedEntity(bundle))).toThrow(
+          'duplicate tlog entry'
+        );
       });
 
       it.each(['unknown', 'another trusted log', 'the same key hint'])(
         'rejects a duplicate claiming to come from %s',
         (log) => {
           const bundle = bundleFromJSON(
-            bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+            bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
           );
           const entry = bundle.verificationMaterial.tlogEntries[0];
           const sameKeyHint = Buffer.from(entry.logId.keyId);
@@ -364,35 +497,21 @@ describe('Verifier', () => {
           });
           const subject = new Verifier(trustMaterial, { tlogThreshold: 2 });
 
-          expect(() =>
-            subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-          ).toThrowWithCode(VerificationError, 'TLOG_INCLUSION_PROOF_ERROR');
+          expect(() => subject.verify(toSignedEntity(bundle))).toThrowWithCode(
+            VerificationError,
+            'TLOG_INCLUSION_PROOF_ERROR'
+          );
         }
       );
     });
 
     describe('when counting authenticated tlog bodies', () => {
-      function createLog() {
-        const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-        const logID = crypto.digest(
-          'sha256',
-          publicKey.export({ type: 'spki', format: 'der' })
-        );
-        const authority = {
-          logID,
-          publicKey,
-          baseURL: 'https://test-log.example.com',
-          validFor: { start: new Date(0), end: new Date('2100-01-01') },
-        };
-        return { authority, privateKey };
-      }
-
       function createEntries(
         log: ReturnType<typeof createLog>,
         bodies: Buffer[]
       ): TransparencyLogEntry[] {
         const template = bundleFromJSON(
-          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+          bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
         ).verificationMaterial.tlogEntries[0];
         const leaves = bodies.map((body) =>
           crypto.digest('sha256', Buffer.from([0]), body)
@@ -422,7 +541,7 @@ describe('Verifier', () => {
 
       it('rejects identical bodies at different authenticated positions in the same log', () => {
         const bundle = bundleFromJSON(
-          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+          bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
         );
         const log = createLog();
         const body =
@@ -434,14 +553,14 @@ describe('Verifier', () => {
         const material = { ...trustMaterial, tlogs: [log.authority] };
         const subject = new Verifier(material, { tlogThreshold: 2 });
 
-        expect(() =>
-          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-        ).toThrow('duplicate tlog entry');
+        expect(() => subject.verify(toSignedEntity(bundle))).toThrow(
+          'duplicate tlog entry'
+        );
       });
 
       it('counts identical bodies from different authenticated logs separately', () => {
         const bundle = bundleFromJSON(
-          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+          bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
         );
         const logs = [createLog(), createLog()];
         const body =
@@ -455,14 +574,12 @@ describe('Verifier', () => {
         };
         const subject = new Verifier(material, { tlogThreshold: 2 });
 
-        expect(() =>
-          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-        ).not.toThrow();
+        expect(() => subject.verify(toSignedEntity(bundle))).not.toThrow();
       });
 
       it('counts different authenticated bodies in the same log separately', () => {
         const bundle = bundleFromJSON(
-          bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+          bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
         );
         const log = createLog();
         const body =
@@ -474,16 +591,14 @@ describe('Verifier', () => {
         const material = { ...trustMaterial, tlogs: [log.authority] };
         const subject = new Verifier(material, { tlogThreshold: 2 });
 
-        expect(() =>
-          subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-        ).not.toThrow();
+        expect(() => subject.verify(toSignedEntity(bundle))).not.toThrow();
       });
 
       it.each(['promise-only', 'proof-and-promise'])(
         'rejects identical bodies with %s inclusion at different indices',
         (inclusion) => {
           const bundle = bundleFromJSON(
-            bundles.V3.MESSAGE_SIGNATURE.TLOG_HASHEDREKORDV002
+            bundles.V3.DSSE.WITH_SIGNING_CERT.TLOG_DSSEV002
           );
           const log = createLog();
           const body =
@@ -511,9 +626,9 @@ describe('Verifier', () => {
           const material = { ...trustMaterial, tlogs: [log.authority] };
           const subject = new Verifier(material, { tlogThreshold: 2 });
 
-          expect(() =>
-            subject.verify(toSignedEntity(bundle, bundles.ARTIFACT))
-          ).toThrow('duplicate tlog entry');
+          expect(() => subject.verify(toSignedEntity(bundle))).toThrow(
+            'duplicate tlog entry'
+          );
         }
       );
     });
@@ -523,7 +638,7 @@ describe('Verifier', () => {
       const bundle = bundleFromJSON(
         bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT
       );
-      const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
+      const signedEntity = toSignedEntity(bundle);
 
       it('throws an error', () => {
         expect(() => subject.verify(signedEntity)).toThrowWithCode(
@@ -540,7 +655,7 @@ describe('Verifier', () => {
 
       bundle.verificationMaterial.tlogEntries[0].inclusionPromise = undefined;
 
-      const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
+      const signedEntity = toSignedEntity(bundle);
 
       it('throws an error', () => {
         expect(() => subject.verify(signedEntity)).toThrowWithCode(
@@ -555,7 +670,7 @@ describe('Verifier', () => {
       const bundle = bundleFromJSON(
         bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT
       );
-      const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
+      const signedEntity = toSignedEntity(bundle);
 
       it('throws an error', () => {
         expect(() => subject.verify(signedEntity)).toThrowWithCode(
@@ -570,7 +685,7 @@ describe('Verifier', () => {
       const bundle = bundleFromJSON(
         bundles.V1.MESSAGE_SIGNATURE.WITH_SIGNING_CERT
       );
-      const signedEntity = toSignedEntity(bundle, bundles.ARTIFACT);
+      const signedEntity = toSignedEntity(bundle);
 
       it('throws an error', () => {
         expect(() => subject.verify(signedEntity)).toThrowWithCode(

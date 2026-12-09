@@ -16,16 +16,18 @@ limitations under the License.
 import { VerificationError } from '../error';
 
 import type { ProposedIntotoEntry } from '@sigstore/rekor-types';
-import type { SignatureContent } from '../shared.types';
+import type { SignatureContent, SigningKey } from '../shared.types';
+import { rekorV1KeyToDER, verifyTLogKey } from './key';
 
 // Compare the given intoto tlog entry to the given bundle
 export function verifyIntotoTLogBody(
   tlogEntry: ProposedIntotoEntry,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   switch (tlogEntry.apiVersion) {
     case '0.0.2':
-      return verifyIntoto002TLogBody(tlogEntry, content);
+      return verifyIntoto002TLogBody(tlogEntry, content, signingKey);
     default:
       throw new VerificationError({
         code: 'TLOG_BODY_ERROR',
@@ -37,7 +39,8 @@ export function verifyIntotoTLogBody(
 // Compare the given intoto v0.0.2 tlog entry to the given DSSE envelope.
 function verifyIntoto002TLogBody(
   tlogEntry: Extract<ProposedIntotoEntry, { apiVersion: '0.0.2' }>,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   // Ensure the bundle's DSSE contains a single signature
   if (tlogEntry.spec.content.envelope.signatures?.length !== 1) {
@@ -70,6 +73,12 @@ function verifyIntoto002TLogBody(
       message: 'DSSE payload hash mismatch',
     });
   }
+
+  // Ensure that the bundle's signing key matches the tlog entry
+  verifyTLogKey(
+    rekorV1KeyToDER(tlogEntry.spec.content.envelope.signatures[0].publicKey),
+    signingKey
+  );
 }
 
 function base64Decode(str: string): string {

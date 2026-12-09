@@ -20,18 +20,20 @@ import type {
   Entry,
 } from '@sigstore/protobuf-specs/rekor/v2';
 import type { ProposedDSSEEntry } from '@sigstore/rekor-types';
-import type { SignatureContent } from '../shared.types';
+import type { SignatureContent, SigningKey } from '../shared.types';
+import { rekorV1KeyToDER, rekorV2VerifierToDER, verifyTLogKey } from './key';
 
 export const DSSE_API_VERSION_V1 = '0.0.1';
 
 // Compare the given dsse tlog entry to the given bundle
 export function verifyDSSETLogBody(
   tlogEntry: ProposedDSSEEntry,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   switch (tlogEntry.apiVersion) {
     case DSSE_API_VERSION_V1:
-      return verifyDSSE001TLogBody(tlogEntry, content);
+      return verifyDSSE001TLogBody(tlogEntry, content, signingKey);
     default:
       throw new VerificationError({
         code: 'TLOG_BODY_ERROR',
@@ -44,7 +46,8 @@ export function verifyDSSETLogBody(
 // specifically for Rekor V2 entries.
 export function verifyDSSETLogBodyV2(
   tlogEntry: Entry,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   const spec = tlogEntry.spec?.spec;
   if (!spec) {
@@ -56,7 +59,7 @@ export function verifyDSSETLogBodyV2(
 
   switch (spec.$case) {
     case 'dsseV002':
-      return verifyDSSE002TLogBody(spec.dsseV002, content);
+      return verifyDSSE002TLogBody(spec.dsseV002, content, signingKey);
     default:
       throw new VerificationError({
         code: 'TLOG_BODY_ERROR',
@@ -68,7 +71,8 @@ export function verifyDSSETLogBodyV2(
 // Compare the given dsse v0.0.1 tlog entry to the given DSSE envelope.
 function verifyDSSE001TLogBody(
   tlogEntry: Extract<ProposedDSSEEntry, { apiVersion: '0.0.1' }>,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   // Ensure the bundle's DSSE only contains a single signature
   if (tlogEntry.spec.signatures?.length !== 1) {
@@ -97,12 +101,19 @@ function verifyDSSE001TLogBody(
       message: 'DSSE payload hash mismatch',
     });
   }
+
+  // Ensure that the bundle's signing key matches the tlog entry
+  verifyTLogKey(
+    rekorV1KeyToDER(tlogEntry.spec.signatures[0].verifier),
+    signingKey
+  );
 }
 
 // Compare the given dsse v0.0.2 tlog entry to the given DSSE envelope.
 function verifyDSSE002TLogBody(
   spec: DSSELogEntryV002,
-  content: SignatureContent
+  content: SignatureContent,
+  signingKey: SigningKey
 ): void {
   // Ensure the bundle's DSSE only contains a single signature
   if (spec.signatures?.length !== 1) {
@@ -131,4 +142,7 @@ function verifyDSSE002TLogBody(
       message: 'DSSE payload hash mismatch',
     });
   }
+
+  // Ensure that the bundle's signing key matches the tlog entry
+  verifyTLogKey(rekorV2VerifierToDER(spec.signatures[0].verifier), signingKey);
 }

@@ -32,16 +32,18 @@ import type {
   TLogEntryWithInclusionProof,
   TransparencyLogEntry,
 } from '@sigstore/bundle';
-import type { SignatureContent } from '../shared.types';
+import type { SignatureContent, SigningKey } from '../shared.types';
 import { TLogAuthority } from '../trust';
 import { verifyCheckpoint } from './checkpoint';
 import { verifyMerkleInclusion } from './merkle';
 import { verifyTLogSET } from './set';
 
-// Verifies that the given tlog entry matches the supplied signature content.
+// Verifies that the given tlog entry matches the supplied signature content
+// and signing key.
 export function verifyTLogBody(
   entry: TransparencyLogEntry,
-  sigContent: SignatureContent
+  sigContent: SignatureContent,
+  signingKey: SigningKey
 ): void {
   const { kind, version } = entry.kindVersion;
 
@@ -70,20 +72,24 @@ export function verifyTLogBody(
     case 'dsse':
       // Rekor V1 and V2 use incompatible types so we need to branch here based on version
       if (version == DSSE_API_VERSION_V1) {
-        return verifyDSSETLogBody(body, sigContent);
+        return verifyDSSETLogBody(body, sigContent, signingKey);
       } else {
         const entryRekorV2 = Entry.fromJSON(body);
-        return verifyDSSETLogBodyV2(entryRekorV2, sigContent);
+        return verifyDSSETLogBodyV2(entryRekorV2, sigContent, signingKey);
       }
     case 'intoto':
-      return verifyIntotoTLogBody(body, sigContent);
+      return verifyIntotoTLogBody(body, sigContent, signingKey);
     case 'hashedrekord':
       // Rekor V1 and V2 use incompatible types so we need to branch here based on version
       if (version == HASHEDREKORD_API_VERSION_V1) {
-        return verifyHashedRekordTLogBody(body, sigContent);
+        return verifyHashedRekordTLogBody(body, sigContent, signingKey);
       } else {
         const entryRekorV2 = Entry.fromJSON(body);
-        return verifyHashedRekordTLogBodyV2(entryRekorV2, sigContent);
+        return verifyHashedRekordTLogBodyV2(
+          entryRekorV2,
+          sigContent,
+          signingKey
+        );
       }
     /* istanbul ignore next */
     default:
