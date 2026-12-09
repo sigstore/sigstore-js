@@ -38,7 +38,7 @@
     "bytestreamjs": "^2.0.1",
     "canonicalize": "^5.1.0",
     "jose": "^6.2.19",
-    "nock": "^13.5.5",
+    "nock": "^15.0.7",
     "pkijs": "^4.0.1",
     "pvutils": "^1.1.5",
     "reflect-metadata": "^0.2.2"
