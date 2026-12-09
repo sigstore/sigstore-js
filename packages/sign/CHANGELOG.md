@@ -1,5 +1,11 @@
 # @sigstore/sign
 
+## 5.1.2
+
+### Patch Changes
+
+- c69b935: Prevent signing and CI identity credentials from being forwarded across origins.
+
 ## 5.1.1
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @sigstore/verify
 
+## 4.1.5
+
+### Patch Changes
+
+- 74793ee: Tighten validation of transparency log checkpoint signatures.
+- d939a7e: Validate certificate extensions, match Fulcio v2 extension values, and count timestamps from distinct TSA URIs and transparency-log keys.
+- 168f412: Additional consistency checks when verifying transparency log entries
+- 878d920: Enforce certificate profile checks during chain verification: reject certificates with unsupported critical extensions, reject CA leaf certificates, and require signing certificates to have the `digitalSignature` key usage and `codeSigning` extended key usage
+- 74793ee: Limit the number of transparency log entries and signed timestamps accepted during verification.
+
 ## 4.1.4
 
 ### Patch Changes
