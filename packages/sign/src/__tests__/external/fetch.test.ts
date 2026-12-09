@@ -58,6 +58,24 @@ describe('postWithRetry', () => {
       expect(destination.isDone()).toBe(true);
     });
 
+    it('drops the content-length header when a redirect converts POST to GET', async () => {
+      const redirect = nock(baseURL)
+        .post(path, 'data')
+        .reply(303, '', { Location: '/redirected' })
+        .get('/redirected')
+        .matchHeader('content-length', (value) => value === undefined)
+        .reply(200, responseBody);
+
+      const response = await fetchWithRetry(url, {
+        headers: { 'Content-Length': '4' },
+        body: 'data',
+        sameOriginRedirects: true,
+      });
+
+      expect(await response.json()).toEqual(responseBody);
+      expect(redirect.isDone()).toBe(true);
+    });
+
     it('calls fetch with the correct arguments', async () => {
       const response = await fetchWithRetry(url, {
         headers,
