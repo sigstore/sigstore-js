@@ -23,6 +23,9 @@ describe('toTrustMaterial', () => {
     expect(result).toBeDefined();
     expect(result.certificateAuthorities).toHaveLength(2);
     expect(result.timestampAuthorities).toHaveLength(2);
+    expect(result.timestampAuthorities[0].uri).toBe(
+      trustedRoot.timestampAuthorities[0].uri
+    );
     expect(result.tlogs).toHaveLength(2);
     expect(result.ctlogs).toHaveLength(3);
 

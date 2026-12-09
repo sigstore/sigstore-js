@@ -21,22 +21,32 @@ import type { CertAuthority } from '../trust';
 
 export type TimestampType = 'transparency-log' | 'timestamp-authority';
 
-export type TimestampVerificationResult = {
-  type: TimestampType;
-  logID: Buffer;
-  timestamp: Date;
-};
+export type TimestampVerificationResult =
+  | {
+      type: 'timestamp-authority';
+      uri: string;
+      timestamp: Date;
+    }
+  | {
+      type: 'transparency-log';
+      logID: Buffer;
+      timestamp: Date;
+    };
 
 export function getTSATimestamp(
   timestamp: RFC3161Timestamp,
   data: Buffer,
   timestampAuthorities: CertAuthority[]
 ): TimestampVerificationResult {
-  verifyRFC3161Timestamp(timestamp, data, timestampAuthorities);
+  const authority = verifyRFC3161Timestamp(
+    timestamp,
+    data,
+    timestampAuthorities
+  );
 
   return {
     type: 'timestamp-authority',
-    logID: timestamp.signerSerialNumber,
+    uri: authority.uri || '',
     timestamp: timestamp.signingTime,
   };
 }

@@ -60,7 +60,10 @@ export interface VerifierOptions {
    * @deprecated Use timestampThreshold instead
    */
   tsaThreshold?: number;
-  /** Minimum number of timestamps required for verification */
+  /**
+   * Minimum number of timestamps from distinct TSA URIs or transparency logs.
+   * Timestamp authorities without a URI count as the same authority.
+   */
   timestampThreshold?: number;
 }
 
@@ -160,10 +163,29 @@ export class Verifier {
       });
     }
 
-    if (timestamps.length < this.options.timestampThreshold) {
+    const distinctTimestamps = timestamps.filter(
+      (timestamp, index) =>
+        !timestamps.slice(0, index).some((other) => {
+          if (
+            timestamp.type === 'timestamp-authority' &&
+            other.type === 'timestamp-authority'
+          ) {
+            return timestamp.uri === other.uri;
+          }
+          if (
+            timestamp.type === 'transparency-log' &&
+            other.type === 'transparency-log'
+          ) {
+            return timestamp.logID.equals(other.logID);
+          }
+          return false;
+        })
+    );
+
+    if (distinctTimestamps.length < this.options.timestampThreshold) {
       throw new VerificationError({
         code: 'TIMESTAMP_ERROR',
-        message: `expected ${this.options.timestampThreshold} timestamps, got ${timestamps.length}`,
+        message: `expected ${this.options.timestampThreshold} timestamps, got ${distinctTimestamps.length}`,
       });
     }
 
