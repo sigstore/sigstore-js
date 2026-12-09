@@ -36,6 +36,11 @@ import type {
 } from './shared.types';
 import type { TrustMaterial } from './trust';
 
+// Upper bounds on the number of transparency log entries and signed
+// timestamps accepted for a single signed entity.
+const MAX_TLOG_ENTRIES = 32;
+const MAX_TSA_TIMESTAMPS = 32;
+
 /**
  * Configuration options for the verifier.
  *
@@ -74,6 +79,7 @@ export class Verifier {
   }
 
   public verify(entity: SignedEntity, policy?: VerificationPolicy): Signer {
+    this.verifyLimits(entity);
     const timestamps = this.verifyTimestamps(entity);
     const signer = this.verifySigningKey(entity, timestamps);
     this.verifyTLogs(entity);
@@ -84,6 +90,40 @@ export class Verifier {
     }
 
     return signer;
+  }
+
+  // Checks the number of tlog entries and timestamps in the entity before any
+  // of them are verified
+  private verifyLimits({ tlogEntries, timestamps }: SignedEntity): void {
+    const tlogTimestamps = timestamps.filter(
+      (t) => t.$case === 'transparency-log'
+    );
+    if (
+      tlogEntries.length > MAX_TLOG_ENTRIES ||
+      tlogTimestamps.length > MAX_TLOG_ENTRIES
+    ) {
+      throw new VerificationError({
+        code: 'TLOG_ERROR',
+        message: `too many tlog entries (max ${MAX_TLOG_ENTRIES})`,
+      });
+    }
+
+    const tsaTimestamps = timestamps.flatMap((t) =>
+      t.$case === 'timestamp-authority' ? [t.timestamp] : []
+    );
+    if (tsaTimestamps.length > MAX_TSA_TIMESTAMPS) {
+      throw new VerificationError({
+        code: 'TIMESTAMP_ERROR',
+        message: `too many signed timestamps (max ${MAX_TSA_TIMESTAMPS})`,
+      });
+    }
+
+    if (containsDupes(tsaTimestamps.map((t) => t.root.toDER()))) {
+      throw new VerificationError({
+        code: 'TIMESTAMP_ERROR',
+        message: 'duplicate timestamp',
+      });
+    }
   }
 
   // Checks that all of the timestamps in the entity are valid and returns them
@@ -165,27 +205,27 @@ export class Verifier {
 
   // Checks that the tlog entries are valid for the supplied content
   private verifyTLogs({ signature: content, tlogEntries }: SignedEntity): void {
-    const entryIDs: { logID: Buffer; body: Buffer }[] = [];
-
-    tlogEntries.forEach((entry) => {
-      verifyTLogInclusion(entry, this.trustMaterial.tlogs);
-      verifyTLogBody(entry, content);
-      entryIDs.push({
-        logID: entry.logId.keyId,
-        body: entry.canonicalizedBody,
-      });
-    });
+    const entryIDs = tlogEntries.map((entry) => ({
+      logID: entry.logId.keyId,
+      body: entry.canonicalizedBody,
+    }));
 
     // Check for duplicate entries so that repeated copies of a single entry
     // cannot be counted more than once toward the threshold. Inclusion
     // verification authenticates the log ID and body, but a proof does not
-    // authenticate the top-level log index.
+    // authenticate the top-level log index. Duplicates are rejected before
+    // verification so that repeated entries are not verified more than once.
     if (containsDupes(entryIDs)) {
       throw new VerificationError({
         code: 'TLOG_ERROR',
         message: 'duplicate tlog entry',
       });
     }
+
+    tlogEntries.forEach((entry) => {
+      verifyTLogInclusion(entry, this.trustMaterial.tlogs);
+      verifyTLogBody(entry, content);
+    });
 
     if (entryIDs.length < this.options.tlogThreshold) {
       throw new VerificationError({

@@ -31,6 +31,10 @@ const CHECKPOINT_SEPARATOR = '\n\n';
 //   associated public key followed by the signature bytes.
 const SIGNATURE_REGEX = /\u2014 (\S+) (\S+)\n/g;
 
+// Maximum number of signature lines accepted in a checkpoint. Matches the
+// limit applied by golang.org/x/mod/sumdb/note.
+const MAX_CHECKPOINT_SIGNATURES = 100;
+
 interface TLogSignature {
   name: string;
   keyHint: Buffer;
@@ -66,14 +70,17 @@ export function verifyCheckpoint(
 // Verifies the signatures in the SignedNote. For each signature, the
 // corresponding transparency log is looked up by the key hint and the
 // signature is verified against the public key in the transparency log.
-// Throws an error if any of the signatures are invalid.
+// Signatures from unknown signers are ignored, and only the first signature
+// from each transparency log is checked. Returns false if any checked
+// signature is invalid or if no signature from a trusted log is found.
 function verifySignedNote(
   signedNote: SignedNote,
   tlogs: TLogAuthority[]
 ): boolean {
   const data = Buffer.from(signedNote.note, 'utf-8');
+  const checked = new Set<TLogAuthority>();
 
-  return signedNote.signatures.some((signature) => {
+  for (const signature of signedNote.signatures) {
     // Find the transparency log instance with the matching key hint
     const tlog = tlogs.find(
       (tlog) =>
@@ -84,12 +91,18 @@ function verifySignedNote(
         tlog.baseURL.includes(signature.name)
     );
 
-    if (!tlog) {
+    if (!tlog || checked.has(tlog)) {
+      continue;
+    }
+
+    if (!crypto.verify(data, tlog.publicKey, signature.signature)) {
       return false;
     }
 
-    return crypto.verify(data, tlog.publicKey, signature.signature);
-  });
+    checked.add(tlog);
+  }
+
+  return checked.size > 0;
 }
 
 // SignedNote represents a signed note from a transparency log checkpoint. Consists
@@ -118,14 +131,19 @@ class SignedNote {
     const header = envelope.slice(0, split + 1);
     const data = envelope.slice(split + CHECKPOINT_SEPARATOR.length);
 
-    // Find all the signature lines in the data portion
-    const matches = data.matchAll(SIGNATURE_REGEX);
+    // Parse each of the signature lines in the data portion into the name and
+    // signature. The first four bytes of the signature are the key hint
+    // (should match the first four bytes of the log ID), and the rest is the
+    // signature itself.
+    const signatures: TLogSignature[] = [];
+    for (const [, name, signature] of data.matchAll(SIGNATURE_REGEX)) {
+      if (signatures.length >= MAX_CHECKPOINT_SIGNATURES) {
+        throw new VerificationError({
+          code: 'TLOG_INCLUSION_PROOF_ERROR',
+          message: 'too many checkpoint signatures',
+        });
+      }
 
-    // Parse each of the matched signature lines into the name and signature.
-    // The first four bytes of the signature are the key hint (should match the
-    // first four bytes of the log ID), and the rest is the signature itself.
-    const signatures = Array.from(matches, (match) => {
-      const [, name, signature] = match;
       const sigBytes = Buffer.from(signature, 'base64');
 
       if (sigBytes.length < 5) {
@@ -135,12 +153,12 @@ class SignedNote {
         });
       }
 
-      return {
+      signatures.push({
         name,
         keyHint: sigBytes.subarray(0, 4),
         signature: sigBytes.subarray(4),
-      };
-    });
+      });
+    }
 
     if (signatures.length === 0) {
       throw new VerificationError({
