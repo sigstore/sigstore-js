@@ -26,7 +26,7 @@
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "oclif": "^6.0.15",
+    "oclif": "^6.0.19",
     "tslib": "^2.9.1"
   },
   "oclif": {
