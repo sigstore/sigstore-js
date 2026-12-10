@@ -18,10 +18,11 @@ import {
   PublicKeyDetails,
   type CertificateAuthority,
   type PublicKey,
+  type TimeRange,
   type TransparencyLogInstance,
   type TrustedRoot,
 } from '@sigstore/protobuf-specs';
-import { VerificationError } from '../error';
+import { VerificationError, type VerificationErrorCode } from '../error';
 import type {
   CertAuthority,
   KeyFinderFunc,
@@ -48,17 +49,23 @@ export function toTrustMaterial(
   const keyFinder = typeof keys === 'function' ? keys : keyLocator(keys);
 
   return {
-    certificateAuthorities:
-      root.certificateAuthorities.map(createCertAuthority),
-    timestampAuthorities: root.timestampAuthorities.map(createCertAuthority),
-    tlogs: root.tlogs.map(createTLogAuthority),
-    ctlogs: root.ctlogs.map(createTLogAuthority),
+    certificateAuthorities: root.certificateAuthorities.map((ca) =>
+      createCertAuthority(ca, 'CERTIFICATE_ERROR')
+    ),
+    timestampAuthorities: root.timestampAuthorities.map((tsa) =>
+      createCertAuthority(tsa, 'TIMESTAMP_ERROR')
+    ),
+    tlogs: root.tlogs.map((tlog) => createTLogAuthority(tlog, 'TLOG_ERROR')),
+    ctlogs: root.ctlogs.map((ctlog) =>
+      createTLogAuthority(ctlog, 'CERTIFICATE_ERROR')
+    ),
     publicKey: keyFinder,
   };
 }
 
 function createTLogAuthority(
-  tlogInstance: TransparencyLogInstance
+  tlogInstance: TransparencyLogInstance,
+  errorCode: VerificationErrorCode
 ): TLogAuthority {
   const keyDetails = tlogInstance.publicKey!.keyDetails;
   const keyType =
@@ -80,10 +87,9 @@ function createTLogAuthority(
       keyType
     ),
     hashAlgorithm: hashAlgorithmForKeyDetails(keyDetails),
-    validFor: {
-      start: tlogInstance.publicKey!.validFor?.start || BEGINNING_OF_TIME,
-      end: tlogInstance.publicKey!.validFor?.end || END_OF_TIME,
-    },
+    validFor: toValidityPeriod(tlogInstance.publicKey!.validFor, () =>
+      validityError(errorCode, `log ${tlogInstance.baseUrl}`)
+    ),
   };
 }
 
@@ -102,17 +108,18 @@ function hashAlgorithmForKeyDetails(
   }
 }
 
-function createCertAuthority(ca: CertificateAuthority): CertAuthority {
-  /* istanbul ignore next */
+function createCertAuthority(
+  ca: CertificateAuthority,
+  errorCode: VerificationErrorCode
+): CertAuthority {
   return {
     uri: ca.uri,
     certChain: ca.certChain!.certificates.map((cert) => {
       return X509Certificate.parse(Buffer.from(cert.rawBytes));
     }),
-    validFor: {
-      start: ca.validFor?.start || BEGINNING_OF_TIME,
-      end: ca.validFor?.end || END_OF_TIME,
-    },
+    validFor: toValidityPeriod(ca.validFor, () =>
+      validityError(errorCode, `authority ${ca.uri}`)
+    ),
   };
 }
 
@@ -127,15 +134,41 @@ function keyLocator(keys?: Record<string, PublicKey>): KeyFinderFunc {
       });
     }
 
+    const { start, end } = toValidityPeriod(key.validFor, () =>
+      validityError('PUBLIC_KEY_ERROR', `key ${hint}`)
+    );
+
     return {
       publicKey: crypto.createPublicKey(key.rawBytes!),
-      validFor: (date: Date) => {
-        /* istanbul ignore next */
-        return (
-          (key.validFor?.start || BEGINNING_OF_TIME) <= date &&
-          (key.validFor?.end || END_OF_TIME) >= date
-        );
-      },
+      validFor: (date: Date) => start <= date && end >= date,
     };
   };
+}
+
+// A TimeRange's start is required while its end is optional. An absent
+// TimeRange means the material has no validity constraints, but a TimeRange
+// without a start is malformed and must not be treated as unbounded.
+function toValidityPeriod(
+  validFor: TimeRange | undefined,
+  onMissingStart: () => VerificationError
+): { start: Date; end: Date } {
+  if (!validFor) {
+    return { start: BEGINNING_OF_TIME, end: END_OF_TIME };
+  }
+
+  if (!validFor.start) {
+    throw onMissingStart();
+  }
+
+  return { start: validFor.start, end: validFor.end || END_OF_TIME };
+}
+
+function validityError(
+  code: VerificationErrorCode,
+  subject: string
+): VerificationError {
+  return new VerificationError({
+    code,
+    message: `invalid trusted root: validFor for ${subject} is missing start`,
+  });
 }
