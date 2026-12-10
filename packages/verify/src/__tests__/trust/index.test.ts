@@ -13,6 +13,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
+import { PublicKeyDetails } from '@sigstore/protobuf-specs';
 import { VerificationError } from '../../error';
 import { toTrustMaterial } from '../../trust';
 import { trustedRoot } from '../__fixtures__/trust';
@@ -33,6 +34,28 @@ describe('toTrustMaterial', () => {
       VerificationError,
       'PUBLIC_KEY_ERROR'
     );
+  });
+
+  describe('tlog signature hash algorithm', () => {
+    const withKeyDetails = (keyDetails: PublicKeyDetails) => ({
+      ...trustedRoot,
+      tlogs: [
+        {
+          ...trustedRoot.tlogs[0],
+          publicKey: { ...trustedRoot.tlogs[0].publicKey!, keyDetails },
+        },
+      ],
+    });
+
+    it.each([
+      [PublicKeyDetails.PKIX_ECDSA_P256_SHA_256, undefined],
+      [PublicKeyDetails.PKIX_ECDSA_P384_SHA_256, undefined],
+      [PublicKeyDetails.PKIX_ECDSA_P384_SHA_384, 'sha384'],
+      [PublicKeyDetails.PKIX_ECDSA_P521_SHA_512, 'sha512'],
+    ])('maps key details %s to %s', (keyDetails, expected) => {
+      const result = toTrustMaterial(withKeyDetails(keyDetails));
+      expect(result.tlogs[0].hashAlgorithm).toBe(expected);
+    });
   });
 
   describe('when provided with keys', () => {

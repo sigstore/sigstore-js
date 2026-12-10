@@ -95,7 +95,14 @@ function verifySignedNote(
       continue;
     }
 
-    if (!crypto.verify(data, tlog.publicKey, signature.signature)) {
+    if (
+      !crypto.verify(
+        data,
+        tlog.publicKey,
+        signature.signature,
+        tlog.hashAlgorithm
+      )
+    ) {
       return false;
     }
 

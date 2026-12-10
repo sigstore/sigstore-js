@@ -13,9 +13,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-import { crypto } from '@sigstore/core';
+import { crypto, json } from '@sigstore/core';
 import { TransparencyLogEntry } from '@sigstore/protobuf-specs';
 import { fromPartial } from '@total-typescript/shoehorn';
+import { generateKeyPairSync, sign } from 'crypto';
 import { VerificationError } from '../../error';
 import { verifyTLogSET } from '../../tlog/set';
 
@@ -123,6 +124,52 @@ describe('verifyTLogSET', () => {
 
     it('throws an error', () => {
       expect(() => verifyTLogSET(entry, tlogs)).toThrowWithCode(
+        VerificationError,
+        'TLOG_INCLUSION_PROMISE_ERROR'
+      );
+    });
+  });
+
+  describe('when the TLogInstance key signs with SHA-384', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', {
+      namedCurve: 'P-384',
+    });
+    const p384LogID = crypto.digest(
+      'sha256',
+      publicKey.export({ format: 'der', type: 'spki' })
+    );
+    const body = Buffer.from('{}');
+    const payload = json.canonicalize({
+      body: body.toString('base64'),
+      integratedTime: 1667957590,
+      logIndex: 1,
+      logID: p384LogID.toString('hex'),
+    });
+    const set = sign('sha384', Buffer.from(payload), privateKey);
+
+    const p384Entry: TLogEntryWithInclusionPromise = fromPartial({
+      logIndex: '1',
+      logId: { keyId: p384LogID },
+      integratedTime: '1667957590',
+      inclusionPromise: { signedEntryTimestamp: set },
+      canonicalizedBody: body,
+    });
+
+    const p384TLog: TLogAuthority = {
+      baseURL: 'rekor.sigstore.dev',
+      logID: p384LogID,
+      publicKey,
+      hashAlgorithm: 'sha384',
+      validFor: { start: new Date(0), end: new Date('2100-01-01') },
+    };
+
+    it('verifies the SET with the configured hash algorithm', () => {
+      expect(verifyTLogSET(p384Entry, [p384TLog])).toBeUndefined();
+    });
+
+    it('fails when the default hash algorithm is used', () => {
+      const tlog = { ...p384TLog, hashAlgorithm: undefined };
+      expect(() => verifyTLogSET(p384Entry, [tlog])).toThrowWithCode(
         VerificationError,
         'TLOG_INCLUSION_PROMISE_ERROR'
       );

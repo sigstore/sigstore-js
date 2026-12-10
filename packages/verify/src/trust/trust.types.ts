@@ -19,6 +19,9 @@ export type TLogAuthority = {
   logID: Buffer;
   baseURL: string;
   publicKey: crypto.KeyObject;
+  // Digest algorithm used when verifying signatures with the public key. When
+  // undefined, the default for the key type is used.
+  hashAlgorithm?: string;
   validFor: {
     start: Date;
     end: Date;
