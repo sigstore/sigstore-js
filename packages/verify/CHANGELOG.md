@@ -1,5 +1,12 @@
 # @sigstore/verify
 
+## 4.1.6
+
+### Patch Changes
+
+- 02679f9: Use the digest algorithm specified by the transparency log key's `keyDetails` when verifying inclusion promises and checkpoint signatures. This adds support for Rekor instances that sign with ECDSA P-384/SHA-384 or P-521/SHA-512 keys.
+- 81aeec4: Reject trusted roots in which a CA, TSA, transparency log, or CT log has a `validFor` time range with no `start`, instead of treating the missing bound as unbounded. Apply the same rule to explicitly supplied public keys.
+
 ## 4.1.5
 
 ### Patch Changes

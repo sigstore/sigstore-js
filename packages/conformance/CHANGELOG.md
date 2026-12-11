@@ -1,5 +1,14 @@
 # @sigstore/conformance
 
+## 0.9.2
+
+### Patch Changes
+
+- 882a7a0: Accept `sha384:` and `sha512:` artifact digests in `verify-bundle`
+- Updated dependencies [02679f9]
+- Updated dependencies [81aeec4]
+  - @sigstore/verify@4.1.6
+
 ## 0.9.1
 
 ### Patch Changes
