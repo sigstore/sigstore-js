@@ -7,7 +7,12 @@ import fs from 'fs/promises';
 import crypto from 'node:crypto';
 import { trustMaterialFromPath, trustMaterialFromTUF } from '../trust';
 
-const DIGEST_PREFIX = 'sha256:';
+// Supported digest algorithms mapped to their hex-encoded digest lengths
+const DIGEST_HEX_LENGTHS: Record<string, number> = {
+  sha256: 64,
+  sha384: 96,
+  sha512: 128,
+};
 
 export default class VerifyBundle extends Command {
   static override flags = {
@@ -124,9 +129,11 @@ async function signedEntityFromDigest(
 }
 
 function isDigest(fileOrDigest: string): boolean {
+  const match = /^(sha256|sha384|sha512):([0-9a-f]+)$/i.exec(fileOrDigest);
+
   return (
-    fileOrDigest.startsWith(DIGEST_PREFIX) &&
-    fileOrDigest.length === 64 + DIGEST_PREFIX.length &&
+    match !== null &&
+    match[2].length === DIGEST_HEX_LENGTHS[match[1].toLowerCase()] &&
     !existsSync(fileOrDigest)
   );
 }
