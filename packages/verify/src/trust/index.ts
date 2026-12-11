@@ -79,11 +79,27 @@ function createTLogAuthority(
       tlogInstance.publicKey!.rawBytes!,
       keyType
     ),
+    hashAlgorithm: hashAlgorithmForKeyDetails(keyDetails),
     validFor: {
       start: tlogInstance.publicKey!.validFor?.start || BEGINNING_OF_TIME,
       end: tlogInstance.publicKey!.validFor?.end || END_OF_TIME,
     },
   };
+}
+
+// Returns the digest algorithm to use with keys whose details specify a digest
+// other than the key type default (sha256 for ECDSA and RSA keys).
+function hashAlgorithmForKeyDetails(
+  keyDetails: PublicKeyDetails
+): string | undefined {
+  switch (keyDetails) {
+    case PublicKeyDetails.PKIX_ECDSA_P384_SHA_384:
+      return 'sha384';
+    case PublicKeyDetails.PKIX_ECDSA_P521_SHA_512:
+      return 'sha512';
+    default:
+      return undefined;
+  }
 }
 
 function createCertAuthority(ca: CertificateAuthority): CertAuthority {

@@ -15,6 +15,7 @@ limitations under the License.
 */
 import { crypto } from '@sigstore/core';
 import { fromPartial } from '@total-typescript/shoehorn';
+import { generateKeyPairSync, sign } from 'crypto';
 import { VerificationError } from '../../error';
 import { verifyCheckpoint } from '../../tlog/checkpoint';
 
@@ -333,6 +334,47 @@ describe('verifyCheckpoint', () => {
 
     it('does NOT throw an error', () => {
       expect(verifyCheckpoint(entry, tlogs)).toBeDefined();
+    });
+  });
+
+  describe('when the tlog key signs with SHA-384', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', {
+      namedCurve: 'P-384',
+    });
+    const logID = crypto.digest(
+      'sha256',
+      publicKey.export({ format: 'der', type: 'spki' })
+    );
+    const note =
+      'log.example.com\n1\nWBwYpazawqUG5iErvDptvf7mpt84WIpmm+zfshgHhJs=\n';
+    const sig = sign('sha384', Buffer.from(note), privateKey);
+    const envelope = `${note}\n— log.example.com ${Buffer.concat([
+      logID.subarray(0, 4),
+      sig,
+    ]).toString('base64')}\n`;
+
+    const p384Entry: TLogEntryWithInclusionProof = fromPartial({
+      inclusionProof: { checkpoint: { envelope } },
+    });
+
+    const p384TLog: TLogAuthority = {
+      baseURL: 'https://log.example.com',
+      publicKey,
+      hashAlgorithm: 'sha384',
+      logID,
+      validFor: { start: new Date('2000-01-01'), end: new Date('2100-01-01') },
+    };
+
+    it('verifies the signature with the configured hash algorithm', () => {
+      expect(verifyCheckpoint(p384Entry, [p384TLog])).toBeDefined();
+    });
+
+    it('fails when the default hash algorithm is used', () => {
+      const tlog = { ...p384TLog, hashAlgorithm: undefined };
+      expect(() => verifyCheckpoint(p384Entry, [tlog])).toThrowWithCode(
+        VerificationError,
+        'TLOG_INCLUSION_PROOF_ERROR'
+      );
     });
   });
 });
