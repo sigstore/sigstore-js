@@ -33,7 +33,7 @@ class BaseError<T extends string> extends Error {
   }
 }
 
-type VerificationErrorCode =
+export type VerificationErrorCode =
   | 'NOT_IMPLEMENTED_ERROR'
   | 'TLOG_ERROR'
   | 'TLOG_INCLUSION_PROOF_ERROR'
