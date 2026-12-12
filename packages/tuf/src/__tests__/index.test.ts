@@ -98,6 +98,56 @@ describe('getTrustedRoot', () => {
     expect(root).toBeDefined();
     expect(root).toEqual(trustedRoot);
   });
+
+  // Regression test for #1752: concurrent getTrustedRoot() calls against the
+  // same cache/mirror/root used to each start their own TUFClient and race
+  // on the cached trusted_root.json (one downloading/overwriting it while
+  // another was still reading it). They must now share a single underlying
+  // fetch instead of racing.
+  it('coalesces concurrent calls for the same cache into a single fetch', async () => {
+    const getTargetSpy = jest.spyOn(TUFClient.prototype, 'getTarget');
+
+    try {
+      const roots = await Promise.all([
+        getTrustedRoot(options),
+        getTrustedRoot(options),
+        getTrustedRoot(options),
+        getTrustedRoot(options),
+        getTrustedRoot(options),
+      ]);
+
+      roots.forEach((root) => expect(root).toEqual(trustedRoot));
+      expect(getTargetSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      getTargetSpy.mockRestore();
+    }
+  });
+
+  it('does not coalesce calls for different caches', async () => {
+    const otherRepo = mocktuf(target, { metadataPathPrefix: '' });
+    const otherOptions: TUFOptions = {
+      mirrorURL: otherRepo.baseURL,
+      cachePath: otherRepo.cachePath,
+      retry: false,
+      rootPath: path.join(otherRepo.cachePath, 'root.json'),
+    };
+
+    const getTargetSpy = jest.spyOn(TUFClient.prototype, 'getTarget');
+
+    try {
+      const [rootA, rootB] = await Promise.all([
+        getTrustedRoot(options),
+        getTrustedRoot(otherOptions),
+      ]);
+
+      expect(rootA).toEqual(trustedRoot);
+      expect(rootB).toEqual(trustedRoot);
+      expect(getTargetSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      getTargetSpy.mockRestore();
+      otherRepo.teardown();
+    }
+  });
 });
 
 describe('initTUF', () => {
