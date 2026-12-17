@@ -33,8 +33,8 @@
   },
   "dependencies": {
     "@oclif/color": "^1.0.13",
-    "@oclif/core": "^5.1.15",
-    "@oclif/plugin-help": "^7.0.10",
+    "@oclif/core": "^5.1.17",
+    "@oclif/plugin-help": "^7.0.12",
     "@sigstore/bundle": "^5.0.1",
     "@sigstore/oci": "^0.8.0",
     "@sigstore/sign": "^5.1.2",
