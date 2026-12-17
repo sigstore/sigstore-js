@@ -68,14 +68,7 @@ function createTLogAuthority(
   errorCode: VerificationErrorCode
 ): TLogAuthority {
   const keyDetails = tlogInstance.publicKey!.keyDetails;
-  const keyType =
-    keyDetails === PublicKeyDetails.PKCS1_RSA_PKCS1V5 ||
-    keyDetails === PublicKeyDetails.PKIX_RSA_PKCS1V5 ||
-    keyDetails === PublicKeyDetails.PKIX_RSA_PKCS1V15_2048_SHA256 ||
-    keyDetails === PublicKeyDetails.PKIX_RSA_PKCS1V15_3072_SHA256 ||
-    keyDetails === PublicKeyDetails.PKIX_RSA_PKCS1V15_4096_SHA256
-      ? 'pkcs1'
-      : 'spki';
+  const keyType = keyTypeForKeyDetails(keyDetails);
   /* istanbul ignore next */
   return {
     baseURL: tlogInstance.baseUrl,
@@ -91,6 +84,20 @@ function createTLogAuthority(
       validityError(errorCode, `log ${tlogInstance.baseUrl}`)
     ),
   };
+}
+
+// Returns the DER encoding of a public key described by the supplied key
+// details. Only the legacy PKCS#1 key types are PKCS#1 encoded; all PKIX
+// key types (including PKIX_RSA_PKCS1V15_*) are SPKI encoded. PKCS1V15 in a
+// PKIX key type refers to the signature padding, not the key encoding.
+function keyTypeForKeyDetails(keyDetails: PublicKeyDetails): 'pkcs1' | 'spki' {
+  switch (keyDetails) {
+    case PublicKeyDetails.PKCS1_RSA_PKCS1V5:
+    case PublicKeyDetails.PKCS1_RSA_PSS:
+      return 'pkcs1';
+    default:
+      return 'spki';
+  }
 }
 
 // Returns the digest algorithm to use with keys whose details specify a digest
@@ -139,7 +146,10 @@ function keyLocator(keys?: Record<string, PublicKey>): KeyFinderFunc {
     );
 
     return {
-      publicKey: crypto.createPublicKey(key.rawBytes!),
+      publicKey: crypto.createPublicKey(
+        key.rawBytes!,
+        keyTypeForKeyDetails(key.keyDetails)
+      ),
       validFor: (date: Date) => start <= date && end >= date,
     };
   };
