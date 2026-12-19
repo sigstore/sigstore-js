@@ -148,6 +148,61 @@ describe('toTrustMaterial', () => {
     });
   });
 
+  describe('RSA key encodings', () => {
+    const spkiRsaKey = Buffer.from(
+      'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtqRisjuTMyGTinv12J1ObZwR+zDvDru6ef73iot05IvJP2iLAjTtPgB/BbWVFoKdUT+du1FPOj44NnOrGPPogguDc/ZrGnV0DDbpHtzJk6aZrKfJqV5VrdIGhjC4VZSe1GCifvqS2pgrZDiLjU4H0reGWv2jfPvzTzJ+L0Vk0nZxzmGzZUo1d0ASlVXG+QaTZybz3KBWmDgQAqEhuFryF9VUz8QJZ+pGC1TvqQXitibmFzOW0RmT5iZfid6Gx8w6dROl/kI5udshnrYbcnS79UGnq4Ndgrm6b7Nxe4ZvJycsz+w4maGvIdP8+hg3zYK/wfbnCwsMd/xOZJfIT2YPMwIDAQAB',
+      'base64'
+    );
+
+    const withLogKey = (keyDetails: PublicKeyDetails, rawBytes: Buffer) => ({
+      ...trustedRoot,
+      tlogs: [
+        {
+          ...trustedRoot.tlogs[0],
+          publicKey: {
+            ...trustedRoot.tlogs[0].publicKey!,
+            rawBytes,
+            keyDetails,
+          },
+        },
+      ],
+      ctlogs: [
+        {
+          ...trustedRoot.ctlogs[0],
+          publicKey: {
+            ...trustedRoot.ctlogs[0].publicKey!,
+            rawBytes,
+            keyDetails,
+          },
+        },
+      ],
+    });
+
+    it.each([
+      PublicKeyDetails.PKIX_RSA_PKCS1V5,
+      PublicKeyDetails.PKIX_RSA_PKCS1V15_2048_SHA256,
+      PublicKeyDetails.PKIX_RSA_PKCS1V15_3072_SHA256,
+      PublicKeyDetails.PKIX_RSA_PKCS1V15_4096_SHA256,
+      PublicKeyDetails.PKIX_RSA_PSS,
+      PublicKeyDetails.PKIX_RSA_PSS_2048_SHA256,
+      PublicKeyDetails.PKIX_RSA_PSS_3072_SHA256,
+      PublicKeyDetails.PKIX_RSA_PSS_4096_SHA256,
+    ])('parses PKIX RSA key details %s as SPKI', (keyDetails) => {
+      const result = toTrustMaterial(withLogKey(keyDetails, spkiRsaKey));
+      expect(result.tlogs[0].publicKey.asymmetricKeyType).toBe('rsa');
+      expect(result.ctlogs[0].publicKey.asymmetricKeyType).toBe('rsa');
+    });
+
+    it.each([
+      PublicKeyDetails.PKCS1_RSA_PKCS1V5,
+      PublicKeyDetails.PKCS1_RSA_PSS,
+    ])('parses legacy PKCS#1 RSA key details %s as PKCS#1', (keyDetails) => {
+      const pkcs1RsaKey = trustedRoot.ctlogs[0].publicKey!.rawBytes!;
+      const result = toTrustMaterial(withLogKey(keyDetails, pkcs1RsaKey));
+      expect(result.ctlogs[0].publicKey.asymmetricKeyType).toBe('rsa');
+    });
+  });
+
   describe('when provided with keys', () => {
     const keys = {
       FOO: {
@@ -200,6 +255,19 @@ describe('toTrustMaterial', () => {
       expect(() => result.publicKey('BEEF')).toThrowWithCode(
         VerificationError,
         'PUBLIC_KEY_ERROR'
+      );
+    });
+
+    it('parses legacy PKCS#1 keys using their key details', () => {
+      const rawBytes = trustedRoot.ctlogs[0].publicKey!.rawBytes!;
+      const result = toTrustMaterial(trustedRoot, {
+        LEGACY: {
+          rawBytes,
+          keyDetails: PublicKeyDetails.PKCS1_RSA_PKCS1V5,
+        },
+      });
+      expect(result.publicKey('LEGACY').publicKey.asymmetricKeyType).toBe(
+        'rsa'
       );
     });
   });
